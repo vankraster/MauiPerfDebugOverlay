@@ -48,8 +48,10 @@ The Windows target is only added when building on Windows. Tizen is commented ou
    - On iOS, forces `ShowCPU_Usage = false`.
 2. `PerformanceOverlayManager.Instance.Enable()` (usually in `App` constructor):
    - Subscribes to `Application.Current.PageAppearing`.
-   - On each `ContentPage`, if `Content` is not already an `AbsoluteLayout`, wraps it in one. Then adds one `PerformanceOverlayView` and calls `Start()`.
-   - `Show()` and `Hide()` toggle the overlay through the static `VisibilityChanged` / `LastVisibilityState` pair.
+   - On each `ContentPage`, if `Content` is not already an `AbsoluteLayout`, wraps it in one. Then adds one `PerformanceOverlayView`. Pages whose type name contains "Popup", and pages rejected by `options.AttachToPage`, are skipped.
+   - `Show()` and `Hide()` toggle the overlay through the static `VisibilityChanged` / `LastVisibilityState` pair. `Disable()` stops injection and raises the internal `Disabled` event, and each overlay removes itself from its page.
+
+**Lifecycle rule:** the services are app-lifetime singletons, so overlays and tab views subscribe to their events only in `Loaded` and unsubscribe in `Unloaded`. Subscribing in a constructor keeps every page alive. The overlay starts its `IDispatcherTimer` and `FpsService` on `Loaded` and stops them on `Unloaded`. Singleton events fire on background threads, so handlers must `Dispatcher.Dispatch` before touching UI.
 
 **Overlay UI (`Controls/PerformanceOverlayView.xaml[.cs]`):**
 - A large code-behind. It runs the metrics loop, computes values with EMA smoothing, derives the overall score, picks label colors, and handles dragging.
@@ -69,7 +71,7 @@ The Windows target is only added when building on Windows. Tizen is commented ou
 - `VersionChecker`: the NuGet version check.
 - Excluded or unused:
   - `NetworkProfiler.cs` is removed from compilation in the csproj. Network stats now come from `DiagnosticsListener`.
-  - `ScrollMetricsBuffer` and its scroll-tracking code in the extensions file are commented out.
+  - `ScrollMetricsBuffer` is unused (its scroll-tracking code was removed from the extensions file).
 
 **Platform code (`Platforms/<OS>/`):**
 - Each platform implements `IFpsService` as `FpsService` in the shared `MauiPerfDebugOverlay.Platforms` namespace. The overlay does `new FpsService()` and multi-targeting picks the right one. Android uses `Choreographer`.

@@ -26,8 +26,8 @@ namespace MauiPerfDebugOverlay.InternalControls
             _label = new Label
             {
                 TextColor = Colors.White,
-                HorizontalOptions = LayoutOptions.StartAndExpand,
-                VerticalOptions = LayoutOptions.StartAndExpand,
+                HorizontalOptions = LayoutOptions.Start,
+                VerticalOptions = LayoutOptions.Start,
                 Text = "⚡ To enable AI Analyzer, please add your Gemini API Key.\n" +
                         "\n" +
                         "1. Open MauiProgram.cs and set it in:\n" +
@@ -39,7 +39,16 @@ namespace MauiPerfDebugOverlay.InternalControls
                         "💡 Once set, the [Ask AI] button will become visible in the Tree Tab."
             };
 
-            GeminiService.Instance.ResponseChanged += Instance_ResponseChanged;
+            Loaded += (_, _) =>
+            {
+                GeminiService.Instance.ResponseChanged -= Instance_ResponseChanged;
+                GeminiService.Instance.ResponseChanged += Instance_ResponseChanged;
+
+                // Show an answer that arrived while this view was not on screen.
+                if (!string.IsNullOrEmpty(GeminiService.Instance.LastAnalyzerResponse))
+                    _label.Text = GeminiService.Instance.LastAnalyzerResponse;
+            };
+            Unloaded += (_, _) => GeminiService.Instance.ResponseChanged -= Instance_ResponseChanged;
             Content = new ScrollView
             {
                 Orientation = ScrollOrientation.Both,
@@ -47,10 +56,9 @@ namespace MauiPerfDebugOverlay.InternalControls
             };
         }
 
-        private void Instance_ResponseChanged(string obj)
-        {
-            _label.Text = obj;
-        }
+        // Raised from a background thread once the HTTP call completes.
+        private void Instance_ResponseChanged(string obj) =>
+            Dispatcher.Dispatch(() => _label.Text = obj);
 
         public void Tapped(float x, float y)
         {

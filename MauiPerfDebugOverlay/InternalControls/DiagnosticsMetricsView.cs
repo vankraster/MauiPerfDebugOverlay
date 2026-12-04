@@ -23,7 +23,8 @@ namespace MauiPerfDebugOverlay.InternalControls
                 Tapped(e.Touches[0].X, e.Touches[0].Y);
             };
 
-            DiagnosticsListener.Instance.CollectionChanged += Instance_CollectionChanged;
+            Loaded += OnLoadedSubscribe;
+            Unloaded += OnUnloadedUnsubscribe;
 
             Content = new ScrollView
             {
@@ -32,10 +33,34 @@ namespace MauiPerfDebugOverlay.InternalControls
             };
         }
 
+        // Metrics arrive from background threads, often many per second. Subscribe only while on
+        // screen (the services are app-lifetime singletons, so a permanent subscription would keep
+        // every page alive) and coalesce bursts into a single redraw on the UI thread.
+        private int _refreshPending;
+
+        private void OnLoadedSubscribe(object? sender, EventArgs e)
+        {
+            DiagnosticsListener.Instance.CollectionChanged -= Instance_CollectionChanged;
+            DiagnosticsListener.Instance.CollectionChanged += Instance_CollectionChanged;
+            Refresh();
+        }
+
+        private void OnUnloadedUnsubscribe(object? sender, EventArgs e)
+        {
+            DiagnosticsListener.Instance.CollectionChanged -= Instance_CollectionChanged;
+        }
+
         private void Instance_CollectionChanged(string arg1, string? arg2, object? arg3)
         {
-            if (this.IsVisible)
-                Application.Current.Dispatcher.Dispatch(Refresh);
+            if (Interlocked.Exchange(ref _refreshPending, 1) == 1)
+                return;
+
+            Dispatcher.Dispatch(() =>
+            {
+                Interlocked.Exchange(ref _refreshPending, 0);
+                if (IsVisible)
+                    Refresh();
+            });
         }
 
         private void Tapped(float x, float y)
@@ -52,7 +77,7 @@ namespace MauiPerfDebugOverlay.InternalControls
                         ? DiagnosticsListener.Instance.GetAllExceptions()
                         : DiagnosticsListener.Instance.GetAll();
 
-                GeminiService.Instance.AskForMetrics(metricsForHeader);
+                _ = GeminiService.Instance.AskForMetrics(metricsForHeader);
 
                 drawable.MarkHeaderLineAIClicked(header, _graphicsView); // feedback vizual
 
@@ -67,9 +92,9 @@ namespace MauiPerfDebugOverlay.InternalControls
                 var exceptions = DiagnosticsListener.Instance.GetAllExceptions();
 
                 if (items.ContainsKey(lineKey))
-                    GeminiService.Instance.AskForSingleMetric(lineKey, items[lineKey]);
+                    _ = GeminiService.Instance.AskForSingleMetric(lineKey, items[lineKey]);
                 else if (exceptions.ContainsKey(lineKey))
-                    GeminiService.Instance.AskForSingleMetric(lineKey, exceptions[lineKey]);
+                    _ = GeminiService.Instance.AskForSingleMetric(lineKey, exceptions[lineKey]);
 
                 drawable.MarkLineAIClicked(lineKey, _graphicsView); // feedback vizual
                 return;

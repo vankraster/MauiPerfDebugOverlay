@@ -12,72 +12,113 @@ namespace MauiPerfDebugOverlay.Services
 
         public event Action<string>? ResponseChanged;
 
-        private readonly HttpClient _httpClient;
-        public string LastAnalyzerResponse { private set; get; }
-        private GeminiService()
+        private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(60) };
+
+        // Incremented per request so a slow, older answer never overwrites a newer one.
+        private int _requestVersion;
+
+        public string LastAnalyzerResponse { private set; get; } = string.Empty;
+
+        private GeminiService() { }
+
+        private void Publish(string text)
         {
-            _httpClient = new HttpClient();
+            LastAnalyzerResponse = text;
+            ResponseChanged?.Invoke(text);
         }
 
-        private async Task<string> GetResponseAsync(string prompt)
+        /// <summary>
+        /// Shows <paramref name="waitingMessage"/>, sends <paramref name="prompt"/> and publishes the answer.
+        /// Never throws: callers fire and forget from UI event handlers, where an exception would crash the app.
+        /// </summary>
+        private async Task AskAsync(string waitingMessage, string prompt)
         {
+            int version = Interlocked.Increment(ref _requestVersion);
+            Publish(waitingMessage);
+
+            string result;
+            try
+            {
+                result = await GetResponseAsync(prompt).ConfigureAwait(false);
+            }
+            catch (TaskCanceledException)
+            {
+                result = "Error: the Gemini request timed out.";
+            }
+            catch (Exception ex)
+            {
+                result = $"Error: could not reach Gemini ({ex.GetType().Name}: {ex.Message})";
+            }
+
+            if (version == Volatile.Read(ref _requestVersion))
+                Publish(result);
+        }
+
+        private static async Task<string> GetResponseAsync(string prompt)
+        {
+            var options = MauiPerfDebugOverlay.Extensions.PerformanceDebugOverlayExtensions.PerformanceOverlayOptions;
+            if (string.IsNullOrWhiteSpace(options.GeminiAPIKey))
+                return "Error: no Gemini API key configured (PerformanceOverlayOptions.GeminiAPIKey).";
+
             var requestBody = new
             {
-                contents = new[]
-                {
-                    new
-                    {
-                        parts = new[]
-                        {
-                            new
-                            {
-                                text = prompt
-                            }
-                        }
-                    }
-                }
+                contents = new[] { new { parts = new[] { new { text = prompt } } } }
             };
 
-            var request = new HttpRequestMessage(HttpMethod.Post,
-                    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent");
+            var model = string.IsNullOrWhiteSpace(options.GeminiModel) ? "gemini-3.8-flash" : options.GeminiModel.Trim();
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent");
 
-            request.Headers.Add("X-goog-api-key", MauiPerfDebugOverlay.Extensions.PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.GeminiAPIKey);
-
-            request.Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(requestBody),
+            request.Headers.Add("X-goog-api-key", options.GeminiAPIKey);
+            request.Content = new StringContent(JsonSerializer.Serialize(requestBody),
                                                 System.Text.Encoding.UTF8,
                                                 "application/json");
 
+            using var response = await _httpClient.SendAsync(request).ConfigureAwait(false);
+            var responseContent = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
 
-            var response = await _httpClient.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+                return $"Error: {(int)response.StatusCode} {response.StatusCode}, {responseContent}";
 
-
-            if (response.IsSuccessStatusCode)
-            {
-                var responseContent = await response.Content.ReadAsStringAsync();
-                // Parse the response JSON to extract the generated text
-                using (var document = JsonDocument.Parse(responseContent))
-                {
-                    var textResponse = document.RootElement
-                            .GetProperty("candidates")[0]
-                            .GetProperty("content")
-                            .GetProperty("parts")[0]
-                            .GetProperty("text")
-                            .GetString();
-
-                    return textResponse ?? "No response text found.";
-                }
-            }
-            else
-            {
-                return $"Error: {response.StatusCode}, {await response.Content.ReadAsStringAsync()}";
-            }
-
+            return ExtractText(responseContent);
         }
-         
-        internal async Task AskForTreeNode(TreeNode clickedNode)
+
+        // The response can lack candidates (e.g. blocked by safety filters) or parts; never throw on that.
+        private static string ExtractText(string json)
         {
-            LastAnalyzerResponse = "Waiting the response from Gemini while analyzing node: " + clickedNode.Name;
-            ResponseChanged?.Invoke(LastAnalyzerResponse);
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                var root = document.RootElement;
+
+                if (root.TryGetProperty("candidates", out var candidates) &&
+                    candidates.ValueKind == JsonValueKind.Array &&
+                    candidates.GetArrayLength() > 0 &&
+                    candidates[0].TryGetProperty("content", out var content) &&
+                    content.TryGetProperty("parts", out var parts) &&
+                    parts.ValueKind == JsonValueKind.Array)
+                {
+                    var text = string.Concat(parts.EnumerateArray()
+                        .Select(p => p.TryGetProperty("text", out var t) ? t.GetString() : null));
+
+                    if (!string.IsNullOrWhiteSpace(text))
+                        return text;
+                }
+
+                if (root.TryGetProperty("promptFeedback", out var feedback) &&
+                    feedback.TryGetProperty("blockReason", out var reason))
+                    return $"Gemini blocked the request: {reason.GetString()}";
+
+                return "No response text found.";
+            }
+            catch (JsonException)
+            {
+                return "Error: Gemini returned an unreadable response.";
+            }
+        }
+
+        internal Task AskForTreeNode(TreeNode clickedNode)
+        {
 
             string serializedTree = TreeNode.SerializeTree(clickedNode);
 
@@ -96,17 +137,14 @@ namespace MauiPerfDebugOverlay.Services
                     Subtree details:
                     {serializedTree} ";
 
-            LastAnalyzerResponse = await GetResponseAsync(treePrompt);
-            ResponseChanged?.Invoke(LastAnalyzerResponse);
+            return AskAsync("Waiting the response from Gemini while analyzing node: " + clickedNode.Name, treePrompt);
         }
          
-        internal async void AskForNetworkMetrics(List<NetworkMetric> selectedData)
+        internal Task AskForNetworkMetrics(List<NetworkMetric> selectedData)
         {
             if (selectedData == null || selectedData.Count == 0)
-                return;
+                return Task.CompletedTask;
 
-            LastAnalyzerResponse = "Waiting the response from Gemini while analyzing selected network metrics...";
-            ResponseChanged?.Invoke(LastAnalyzerResponse);
 
             // Serializăm datele rețelei într-un format text clar
             var serialized = string.Join("\n", selectedData.Select(m =>
@@ -131,17 +169,14 @@ namespace MauiPerfDebugOverlay.Services
                                     Here are the collected metrics: 
                                     {serialized}";
 
-            LastAnalyzerResponse = await GetResponseAsync(networkPrompt);
-            ResponseChanged?.Invoke(LastAnalyzerResponse);
+            return AskAsync("Waiting the response from Gemini while analyzing selected network metrics...", networkPrompt);
         }
 
-        internal async void AskForMetrics(IReadOnlyDictionary<string, object> allMetrics)
+        internal Task AskForMetrics(IReadOnlyDictionary<string, object> allMetrics)
         {
             if (allMetrics == null || allMetrics.Count == 0)
-                return;
+                return Task.CompletedTask;
 
-            LastAnalyzerResponse = "Waiting the response from Gemini while analyzing all collected metrics...";
-            ResponseChanged?.Invoke(LastAnalyzerResponse);
 
             var serialized = string.Join("\n", allMetrics.Select(m =>
                 $"{m.Key.Replace("dotnet.", "")} = {m.Value}"));
@@ -159,14 +194,11 @@ namespace MauiPerfDebugOverlay.Services
                       Here are the collected metrics:
                       {serialized}";
 
-            LastAnalyzerResponse = await GetResponseAsync(prompt);
-            ResponseChanged?.Invoke(LastAnalyzerResponse);
+            return AskAsync("Waiting the response from Gemini while analyzing all collected metrics...", prompt);
         }
 
-        internal async void AskForSingleMetric(string key, object value)
+        internal Task AskForSingleMetric(string key, object value)
         {
-            LastAnalyzerResponse = $"Waiting the response from Gemini while analyzing metric: {key}";
-            ResponseChanged?.Invoke(LastAnalyzerResponse);
 
             string prompt = $@"I have a single .NET runtime metric.
                             {CultureInfo.CurrentCulture.GetCultureDetailsForAI()}
@@ -180,8 +212,7 @@ namespace MauiPerfDebugOverlay.Services
                       Metric detail:
                       {key.Replace("dotnet.", "")} = {value}";
 
-            LastAnalyzerResponse = await GetResponseAsync(prompt);
-            ResponseChanged?.Invoke(LastAnalyzerResponse);
+            return AskAsync($"Waiting the response from Gemini while analyzing metric: {key}", prompt);
         }
 
     }

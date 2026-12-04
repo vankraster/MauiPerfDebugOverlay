@@ -10,10 +10,13 @@ namespace MauiPerfDebugOverlay.Controls
 {
     public partial class PerformanceOverlayView : ContentView
     {
-        private readonly IFpsService _fpsService;
+        private readonly IFpsService? _fpsService;
+
+        private static readonly Color GoodColor = Color.FromArgb("#7CBF8E");
+        private static readonly Color WarnColor = Color.FromArgb("#FFECB3");
+        private static readonly Color BadColor = Color.FromArgb("#D98880");
         private TState CurrentState = TState.TabGeneral;
 
-        private double _overallScore;
         private double _cpuUsage;
         private TimeSpan _prevCpuTime;
         private double _memoryUsage;
@@ -21,8 +24,8 @@ namespace MauiPerfDebugOverlay.Controls
         private int _processorCount = Environment.ProcessorCount;
 
 
-        private volatile bool _stopRequested = false;
-        private Stopwatch _stopwatch;
+        private IDispatcherTimer? _metricsTimer;
+        private readonly Stopwatch _stopwatch = new();
 
 
         //variabile cara calculeaza fps cu EMA (Exponential Moving Average)
@@ -49,22 +52,10 @@ namespace MauiPerfDebugOverlay.Controls
 
 
         //Alloc/sec
-        private long _lastTotalMemory = 0;
         private double _allocPerSec = 0;
 
         private readonly Process _currentProcess = Process.GetCurrentProcess();
         private long _lastAllocatedBytes = GC.GetTotalAllocatedBytes(false);
-
-        //Networking
-        long totalRequests = 0;
-        long totalSent = 0;
-        long totalReceived = 0;
-
-        //double totalRequestsPerSecond = 0;
-        //double totalSentPerSecond = 0;
-        //double totalReceivedPerSecond = 0;
-
-        double avgRequestTime = 0;
 
         //overall score
         private double _emaOverallScore = 0;
@@ -79,8 +70,6 @@ namespace MauiPerfDebugOverlay.Controls
         public PerformanceOverlayView()
         {
             InitializeComponent();
-
-            _stopwatch = new Stopwatch();
 
             showUiItems();
 
@@ -119,16 +108,60 @@ namespace MauiPerfDebugOverlay.Controls
             }
 
             this.IsVisible = PerformanceOverlayManager.LastVisibilityState;
-            PerformanceOverlayManager.Instance.VisibilityChanged += Instance_VisibilityChanged;
 
-            Loaded += OnLoadedVersionNotice;
-            Unloaded += OnUnloadedVersionNotice;
+            Loaded += OnOverlayLoaded;
+            Unloaded += OnOverlayUnloaded;
         }
 
-        private void Instance_VisibilityChanged(bool obj)
+        #region Lifecycle
+
+        // The overlay samples only while its page is on screen, and subscribes to the app-lifetime
+        // singletons only while loaded, so pages left in the navigation stack or popped are not
+        // kept alive and do not keep timers / frame callbacks running.
+        private void OnOverlayLoaded(object? sender, EventArgs e)
         {
-            this.IsVisible = obj;
+            if (!PerformanceOverlayManager.Instance.IsEnabled)
+            {
+                // Disabled while this page was off screen; don't mutate the layout inside its own Loaded event.
+                Dispatcher.Dispatch(RemoveFromParent);
+                return;
+            }
+
+            var manager = PerformanceOverlayManager.Instance;
+            manager.VisibilityChanged -= Instance_VisibilityChanged;
+            manager.VisibilityChanged += Instance_VisibilityChanged;
+            manager.Disabled -= Instance_Disabled;
+            manager.Disabled += Instance_Disabled;
+            VersionChecker.NewVersionAvailable -= OnNewVersionAvailable;
+            VersionChecker.NewVersionAvailable += OnNewVersionAvailable;
+
+            IsVisible = PerformanceOverlayManager.LastVisibilityState;
+            ShowNewVersionNotice(VersionChecker.NewVersionLabelText);
+            Start();
         }
+
+        private void OnOverlayUnloaded(object? sender, EventArgs e)
+        {
+            PerformanceOverlayManager.Instance.VisibilityChanged -= Instance_VisibilityChanged;
+            PerformanceOverlayManager.Instance.Disabled -= Instance_Disabled;
+            VersionChecker.NewVersionAvailable -= OnNewVersionAvailable;
+            Stop();
+        }
+
+        private void Instance_VisibilityChanged(bool visible) =>
+            Dispatcher.Dispatch(() => IsVisible = visible);
+
+        private void Instance_Disabled() =>
+            Dispatcher.Dispatch(RemoveFromParent);
+
+        private void RemoveFromParent()
+        {
+            Stop();
+            if (Parent is Layout layout)
+                layout.Children.Remove(this);
+        }
+
+        #endregion
 
         private void showUiItems()
         {
@@ -147,16 +180,26 @@ namespace MauiPerfDebugOverlay.Controls
 
 
 
+        /// <summary>
+        /// Starts sampling. Called automatically when the overlay is loaded; repeated calls are ignored.
+        /// </summary>
         public void Start()
         {
-            _stopRequested = false;
+            if (_metricsTimer != null)
+                return;
+
             _fpsService?.Start();
             StartMetrics();
         }
+
+        /// <summary>
+        /// Stops sampling. Called automatically when the overlay is unloaded.
+        /// </summary>
         public void Stop()
         {
             _fpsService?.Stop();
-            _stopRequested = true;
+            _metricsTimer?.Stop();
+            _metricsTimer = null;
         }
 
         private void UpdateExtraMetrics()
@@ -170,20 +213,6 @@ namespace MauiPerfDebugOverlay.Controls
         }
 
 
-
-        private void UpdateNetworkStats()
-        {
-            //var profiler = NetworkProfiler.Instance;
-
-            //totalRequests = profiler.TotalRequests;
-            //totalSent = profiler.TotalBytesSent;
-            //totalReceived = profiler.TotalBytesReceived;
-            //avgRequestTime = profiler.AverageRequestTimeMs;
-
-            //totalReceivedPerSecond = profiler.BytesReceivedPerSecond;
-            //totalSentPerSecond = profiler.BytesSentPerSecond;
-            //totalRequestsPerSecond = profiler.RequestsPerSecond;
-        }
 
         private void UpdateBatteryUsage()
         {
@@ -236,50 +265,50 @@ namespace MauiPerfDebugOverlay.Controls
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowFrame)
             {
                 FrameTimeLabel.Text = $"FrameTime: {_emaFrameTime:F1} ms";
-                FrameTimeLabel.TextColor = _emaFrameTime <= 16 ? Color.FromHex("7CBF8E") :
-                                           _emaFrameTime <= 33 ? Color.FromHex("FFECB3") : Color.FromHex("D98880");
+                FrameTimeLabel.TextColor = _emaFrameTime <= 16 ? GoodColor :
+                                           _emaFrameTime <= 33 ? WarnColor : BadColor;
 
                 FpsLabel.Text = $"FPS: {_emaFps:F1}";
-                FpsLabel.TextColor = _emaFps >= 50 ? Color.FromHex("7CBF8E") :
-                                     _emaFps >= 30 ? Color.FromHex("FFECB3") : Color.FromHex("D98880");
+                FpsLabel.TextColor = _emaFps >= 50 ? GoodColor :
+                                     _emaFps >= 30 ? WarnColor : BadColor;
 
                 if (_emaHitch >= HitchThresholdMs)
                 {
                     HitchLabel.Text = $"Last Hitch: {_emaHitch:F0} ms";
-                    HitchLabel.TextColor = Color.FromHex("D98880");
+                    HitchLabel.TextColor = BadColor;
 
                     HighestHitchLabel.Text = $"Highest Hitch: {_emaHighestHitch:F0} ms";
-                    HighestHitchLabel.TextColor = Color.FromHex("D98880");
+                    HighestHitchLabel.TextColor = BadColor;
                 }
             }
 
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowAlloc_GC)
             {
                 AllocLabel.Text = $"Alloc/sec: {_allocPerSec:F2} MB";
-                AllocLabel.TextColor = _allocPerSec < 5 ? Color.FromHex("7CBF8E") :
-                                       _allocPerSec < 10 ? Color.FromHex("FFECB3") : Color.FromHex("D98880");
+                AllocLabel.TextColor = _allocPerSec < 5 ? GoodColor :
+                                       _allocPerSec < 10 ? WarnColor : BadColor;
 
                 GcLabel.Text = $"GC: Gen0 {_gc0Delta}, Gen1 {_gc1Delta}, Gen2 {_gc2Delta}";
                 GcLabel.TextColor = (_gc0Delta + _gc1Delta + _gc2Delta) == 0
-                    ? Color.FromHex("7CBF8E") : Color.FromHex("FFECB3");
+                    ? GoodColor : WarnColor;
             }
 
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowMemory)
             {
                 MemoryLabel.Text = $"Memory: {_memoryUsage} MB";
-                MemoryLabel.TextColor = _memoryUsage < 260 ? Color.FromHex("7CBF8E") :
-                                        _memoryUsage < 400 ? Color.FromHex("FFECB3") : Color.FromHex("D98880");
+                MemoryLabel.TextColor = _memoryUsage < 260 ? GoodColor :
+                                        _memoryUsage < 400 ? WarnColor : BadColor;
             }
 
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowCPU_Usage)
             {
                 ThreadsLabel.Text = $"Threads: {_threadCount}";
-                ThreadsLabel.TextColor = _threadCount < 50 ? Color.FromHex("7CBF8E") :
-                                         _threadCount < 100 ? Color.FromHex("FFECB3") : Color.FromHex("D98880");
+                ThreadsLabel.TextColor = _threadCount < 50 ? GoodColor :
+                                         _threadCount < 100 ? WarnColor : BadColor;
 
                 CpuLabel.Text = $"CPU: {_cpuUsage:F1}%";
-                CpuLabel.TextColor = _cpuUsage < 30 ? Color.FromHex("7CBF8E") :
-                                     _cpuUsage < 60 ? Color.FromHex("FFECB3") : Color.FromHex("D98880");
+                CpuLabel.TextColor = _cpuUsage < 30 ? GoodColor :
+                                     _cpuUsage < 60 ? WarnColor : BadColor;
             }
 
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowBatteryUsage)
@@ -287,8 +316,8 @@ namespace MauiPerfDebugOverlay.Controls
                 if (_batteryMilliWAvailable)
                 {
                     BatteryLabel.Text = $"Battery consumption: {_batteryMilliW:F1} mW";
-                    BatteryLabel.TextColor = _batteryMilliW < 100 ? Color.FromHex("7CBF8E") :
-                                             _batteryMilliW < 500 ? Color.FromHex("FFECB3") : Color.FromHex("D98880");
+                    BatteryLabel.TextColor = _batteryMilliW < 100 ? GoodColor :
+                                             _batteryMilliW < 500 ? WarnColor : BadColor;
                 }
                 else
                 {
@@ -310,47 +339,62 @@ namespace MauiPerfDebugOverlay.Controls
             //}
 
             //ScoreLabel.Text = $"Overall: {_emaOverallScore:F1}/10";
-            //ScoreLabel.TextColor = _emaOverallScore >= 8 ? Color.FromHex("7CBF8E") :
-            //                       _emaOverallScore >= 5 ? Color.FromHex("FFECB3") : Color.FromHex("D98880");
+            //ScoreLabel.TextColor = _emaOverallScore >= 8 ? GoodColor :
+            //                       _emaOverallScore >= 5 ? WarnColor : BadColor;
         }
 
 
         private void StartMetrics()
         {
-            _stopwatch.Restart();
+            var options = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions;
 
-            if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowCPU_Usage)
+            _stopwatch.Restart();
+            _lastAllocatedBytes = GC.GetTotalAllocatedBytes(false);
+            _gc0Prev = GC.CollectionCount(0); // first sample shows only new collections
+            _gc1Prev = GC.CollectionCount(1);
+            _gc2Prev = GC.CollectionCount(2);
+
+            if (options.ShowCPU_Usage)
                 _prevCpuTime = _currentProcess.TotalProcessorTime;
 
-            Microsoft.Maui.Controls.Application.Current!.Dispatcher.StartTimer(TimeSpan.FromSeconds(1), () =>
+            // IDispatcherTimer ticks on the UI thread and, unlike Dispatcher.StartTimer, can be stopped
+            // immediately, so a quick Stop()/Start() never leaves two timers running.
+            _metricsTimer = Dispatcher.CreateTimer();
+            _metricsTimer.Interval = TimeSpan.FromSeconds(1);
+            _metricsTimer.Tick += (_, _) => SampleMetrics();
+            _metricsTimer.Start();
+        }
+
+        private void SampleMetrics()
+        {
+            var options = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions;
+
+            if (options.ShowAlloc_GC)
+                UpdateGcAndAllocMetrics();
+
+            UpdateExtraMetrics();
+
+            if (options.ShowCPU_Usage || options.ShowMemory)
+                _currentProcess.Refresh(); // Process caches its values until refreshed.
+
+            if (options.ShowMemory)
+                _memoryUsage = _currentProcess.WorkingSet64 / (1024 * 1024);
+
+            if (options.ShowCPU_Usage)
             {
-                if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowAlloc_GC)
-                    UpdateGcAndAllocMetrics();
+                _threadCount = _currentProcess.Threads.Count;
 
-                UpdateExtraMetrics();
+                var currentCpuTime = _currentProcess.TotalProcessorTime;
+                double cpuDelta = (currentCpuTime - _prevCpuTime).TotalMilliseconds;
 
-                if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowCPU_Usage)
-                {
-                    _memoryUsage = _currentProcess.WorkingSet64 / (1024 * 1024);
-                    _threadCount = _currentProcess.Threads.Count;
+                double interval = _stopwatch.Elapsed.TotalMilliseconds; // real interval
+                _cpuUsage = interval > 0 ? (cpuDelta / interval) * 100 / _processorCount : 0;
 
-                    var currentCpuTime = _currentProcess.TotalProcessorTime;
-                    double cpuDelta = (currentCpuTime - _prevCpuTime).TotalMilliseconds;
+                _prevCpuTime = currentCpuTime;
+            }
+            _stopwatch.Restart();
 
-                    double interval = _stopwatch.Elapsed.TotalMilliseconds; // ⬅️ real interval
-                    _cpuUsage = (cpuDelta / interval) * 100 / _processorCount;
-
-                    _prevCpuTime = currentCpuTime;
-                }
-                _stopwatch.Restart();
-
-                //_overallScore = CalculateOverallScore();
-                //UpdateOverallScore(_overallScore);
-
-                MainThread.BeginInvokeOnMainThread(UpdateUi);
-
-                return !_stopRequested;
-            });
+            UpdateUi();
         }
 
         private double CalculateOverallScore()
@@ -406,8 +450,8 @@ namespace MauiPerfDebugOverlay.Controls
         {
             if (CurrentState == TState.TabTree)
                 return;
-            if (sender is not Frame frame) return;
-            if (frame.Parent is not PerformanceOverlayView overlay) return;
+            if (sender is not Border border) return;
+            if (border.Parent is not PerformanceOverlayView overlay) return;
             if (overlay.Parent is not AbsoluteLayout parent) return;
 
             switch (e.StatusType)
@@ -520,9 +564,12 @@ namespace MauiPerfDebugOverlay.Controls
 
         #region Component Loading
 
-        private async void OnTabClicked(object sender, EventArgs e)
+        private void OnTabClicked(object? sender, EventArgs e)
         {
-            var clickedTab = (sender as Button).CommandParameter.ToString();
+            if (sender is not Button { CommandParameter: { } parameter } || Parent is not AbsoluteLayout parentLayout)
+                return;
+
+            var clickedTab = parameter.ToString();
 
             if (Enum.TryParse<TState>(clickedTab, out var tab))
             {
@@ -556,11 +603,11 @@ namespace MauiPerfDebugOverlay.Controls
 
                             DiagnosticsMetrics.Refresh();
 
-                            boundsY.Width = (this.Parent as AbsoluteLayout).Width;
-                            boundsY.Height = (this.Parent as AbsoluteLayout).Height;
+                            boundsY.Width = parentLayout.Width;
+                            boundsY.Height = parentLayout.Height;
 
-                            DiagnosticsMetrics.WidthRequest = ((this.Parent as AbsoluteLayout).Width - 10);
-                            DiagnosticsMetrics.HeightRequest = ((this.Parent as AbsoluteLayout).Height - 10 - HeaderStack.Height);
+                            DiagnosticsMetrics.WidthRequest = (parentLayout.Width - 10);
+                            DiagnosticsMetrics.HeightRequest = (parentLayout.Height - 10 - HeaderStack.Height);
 
                             break;
                         case TState.TabNetwork:
@@ -570,8 +617,8 @@ namespace MauiPerfDebugOverlay.Controls
                             DiagnosticsNetwork.IsVisible = true;
                             AiView.IsVisible = false;
 
-                            boundsY.Width = (this.Parent as AbsoluteLayout).Width;
-                            boundsY.Height = (this.Parent as AbsoluteLayout).Height;
+                            boundsY.Width = parentLayout.Width;
+                            boundsY.Height = parentLayout.Height;
 
                             DiagnosticsNetwork.WidthRequest = boundsY.Width - 10;
                             DiagnosticsNetwork.HeightRequest = boundsY.Height - 10 - HeaderStack.Height;
@@ -584,11 +631,11 @@ namespace MauiPerfDebugOverlay.Controls
                             DiagnosticsNetwork.IsVisible = false;
                             AiView.IsVisible = false;
 
-                            TreeNode node = _dumpService.DumpCurrentPage();
+                            TreeNode node = _dumpService.DumpCurrentPage(this);
                             TheTreeView.RootNode = node;
 
-                            boundsY.Width = (this.Parent as AbsoluteLayout).Width;
-                            boundsY.Height = (this.Parent as AbsoluteLayout).Height;
+                            boundsY.Width = parentLayout.Width;
+                            boundsY.Height = parentLayout.Height;
 
                             TheTreeView.WidthRequest = boundsY.Width - 10;
                             TheTreeView.HeightRequest = boundsY.Height - 10 - HeaderStack.Height;
@@ -601,8 +648,8 @@ namespace MauiPerfDebugOverlay.Controls
                             AiView.IsVisible = true;
 
 
-                            boundsY.Width = (this.Parent as AbsoluteLayout).Width;
-                            boundsY.Height = (this.Parent as AbsoluteLayout).Height;
+                            boundsY.Width = parentLayout.Width;
+                            boundsY.Height = parentLayout.Height;
 
                             AiView.WidthRequest = boundsY.Width - 20;
                             AiView.HeightRequest = boundsY.Height - 10 - HeaderStack.Height;
@@ -620,19 +667,8 @@ namespace MauiPerfDebugOverlay.Controls
 
         #region New version notice
 
-        // The check may finish before or after this overlay is created: show the stored result
-        // when loaded, and listen for a late result only while attached (avoids leaking pages
-        // through the static event).
-        private void OnLoadedVersionNotice(object? sender, EventArgs e)
-        {
-            VersionChecker.NewVersionAvailable -= OnNewVersionAvailable;
-            VersionChecker.NewVersionAvailable += OnNewVersionAvailable;
-            ShowNewVersionNotice(VersionChecker.NewVersionLabelText);
-        }
-
-        private void OnUnloadedVersionNotice(object? sender, EventArgs e) =>
-            VersionChecker.NewVersionAvailable -= OnNewVersionAvailable;
-
+        // The check may finish before or after this overlay is created: the stored result is shown
+        // on load (see OnOverlayLoaded) and a late result arrives through this handler.
         private void OnNewVersionAvailable(string text) =>
             Dispatcher.Dispatch(() => ShowNewVersionNotice(text));
 

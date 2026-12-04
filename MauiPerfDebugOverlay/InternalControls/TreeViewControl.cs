@@ -70,7 +70,7 @@ namespace MauiPerfDebugOverlay.InternalControls
                         // 🔹 Feedback vizual: colorăm butonul temporar
                         drawable.MarkAIButtonClicked(clickedNode);
 
-                        GeminiService.Instance.AskForTreeNode(clickedNode);
+                        _ = GeminiService.Instance.AskForTreeNode(clickedNode);
                         return;
                     }
                 }

@@ -2,17 +2,25 @@
 using MauiPerfDebugOverlay.Services;
 using Microsoft.Maui.Handlers;
 using System.Diagnostics;
-using System.Diagnostics.Metrics;
 
 namespace MauiPerfDebugOverlay.Extensions
 {
     public static class PerformanceDebugOverlayExtensions
     {
-        internal static PerformanceOverlayOptions PerformanceOverlayOptions;
+        /// <summary>
+        /// Options in effect. Defaults are used if <see cref="UsePerformanceDebugOverlay"/> was never called,
+        /// so the overlay never fails with a NullReferenceException.
+        /// </summary>
+        internal static PerformanceOverlayOptions PerformanceOverlayOptions { get; private set; } = new();
 
-        public static MauiAppBuilder UsePerformanceDebugOverlay(this MauiAppBuilder builder, PerformanceOverlayOptions options)
+        private static bool _loadTimeMappingAdded;
+
+        public static MauiAppBuilder UsePerformanceDebugOverlay(this MauiAppBuilder builder, PerformanceOverlayOptions? options = null)
         {
+            options ??= new PerformanceOverlayOptions();
+
 #if IOS
+            // Process CPU time is not available on iOS.
             options.ShowCPU_Usage = false;
 #endif
 
@@ -20,113 +28,32 @@ namespace MauiPerfDebugOverlay.Extensions
 
             PerformanceOverlayOptions = options;
 
-            DiagnosticsListener.Instance.CollectionChanged += (name, value, tags) =>
+            // Start listening to System.Diagnostics.Metrics as early as possible.
+            _ = DiagnosticsListener.Instance;
+
+            if (options.ShowLoadTime && !_loadTimeMappingAdded)
             {
+                _loadTimeMappingAdded = true;
+                var loadTimeMetricsStore = LoadTimeMetricsStore.Instance;
 
-            };
-
-            //if (options.ShowNetworkStats)
-            //{
-            //    builder.Services.AddSingleton<ProfilingHttpClient>();
-            //    builder.Services.AddSingleton<HttpClient>(sp => sp.GetRequiredService<ProfilingHttpClient>());
-            //}
-
-            if (options.ShowLoadTime)
-            {
-                LoadTimeMetricsStore loadTimeMetricsStore = LoadTimeMetricsStore.Instance;
-                //PageHandler.Mapper.AppendToMapping("ClearLoadTimeMetrics", (handler, view) =>
-                //{
-                //    // Clear metrics as soon as the page is created
-                //    loadTimeMetricsStore.Clear();
-                //});
-
-                // Add metrics for load VisualElement (including layouts, controls)
+                // Time each VisualElement from handler mapping until HandlerChanged.
                 ViewHandler.ViewMapper.AppendToMapping("MeasureComponentLoad", (handler, view) =>
                 {
-                    if (view is VisualElement ve)
+                    if (view is not VisualElement ve)
+                        return;
+
+                    var stopwatch = Stopwatch.StartNew();
+
+                    void OnHandlerChanged(object? sender, EventArgs e)
                     {
-                        // -------------------------
-                        // 1️⃣ Track load time
-                        // -------------------------
-                        var swHandlerChanged = Stopwatch.StartNew();
-
-                        ve.HandlerChanged += (_, __) =>
-                        {
-                            if (swHandlerChanged.IsRunning)
-                            {
-                                swHandlerChanged.Stop();
-                                loadTimeMetricsStore.Add(ve.Id, swHandlerChanged.Elapsed.TotalMilliseconds);
-                            }
-
-                            //// -------------------------
-                            //// 2️⃣ Track ScrollView metrics
-                            //// -------------------------
-                            //if (ve is ScrollView scrollView)
-                            //{
-                            //    double lastScrollY = 0;
-                            //    DateTime lastTime = DateTime.UtcNow;
-
-                            //    scrollView.Scrolled += (s, e) =>
-                            //    {
-                            //        var now = DateTime.UtcNow;
-                            //        double deltaY = e.ScrollY - lastScrollY;
-                            //        lastScrollY = e.ScrollY;
-
-                            //        double deltaTime = (now - lastTime).TotalSeconds;
-                            //        lastTime = now;
-
-                            //        // dacă deltaTime e prea mare, ignorăm (user a stat inactiv)
-                            //        if (deltaTime > 1.0) deltaTime = 0.001;
-
-                            //        double velocity = deltaY / deltaTime;
-                            //        bool jank = Math.Abs(velocity) < 1000;
-
-                            //        ScrollMetricsBuffer.Instance.UpdateMetrics(
-                            //            scrollView.Id,
-                            //            "ScrollView",
-                            //            deltaTime * 1000, // milisecunde
-                            //            velocity,
-                            //            jank
-                            //        );
-                            //    };
-                            //}
-
-                            //// -------------------------
-                            //// 3️⃣ Track CollectionView metrics
-                            //// -------------------------
-                            //if (ve is CollectionView collectionView)
-                            //{
-                            //    double lastScrollOffset = 0;
-                            //    DateTime lastTime = DateTime.UtcNow;
-
-                            //    collectionView.Scrolled += (s, e) =>
-                            //    {
-                            //        var now = DateTime.UtcNow;
-                            //        double deltaOffset = e.VerticalOffset - lastScrollOffset;
-                            //        lastScrollOffset = e.VerticalOffset;
-
-                            //        double deltaTime = (now - lastTime).TotalSeconds;
-                            //        lastTime = now;
-
-                            //        // ignorăm perioadele mari de inactivitate
-                            //        if (deltaTime > 1.0) return;
-
-                            //        double velocity = deltaOffset / (deltaTime + 0.001);
-                            //        bool jank = Math.Abs(velocity) < 1000;
-
-                            //        ScrollMetricsBuffer.Instance.UpdateMetrics(
-                            //            collectionView.Id,
-                            //            "CollectionView",
-                            //            deltaTime * 1000, // milisecunde
-                            //            velocity,
-                            //            jank
-                            //        );
-                            //    };
-                            //}
-                        };
+                        // One-shot: unsubscribe so re-mapping never stacks handlers or keeps the element alive.
+                        ve.HandlerChanged -= OnHandlerChanged;
+                        stopwatch.Stop();
+                        loadTimeMetricsStore.Add(ve.Id, stopwatch.Elapsed.TotalMilliseconds);
                     }
-                });
 
+                    ve.HandlerChanged += OnHandlerChanged;
+                });
             }
 
             return builder;

@@ -23,7 +23,8 @@ namespace MauiPerfDebugOverlay.InternalControls
                 Tapped(e.Touches[0].X, e.Touches[0].Y);
             };
 
-            DiagnosticsListener.Instance.CollectionNetworkChanged += Instance_CollectionChanged;
+            Loaded += OnLoadedSubscribe;
+            Unloaded += OnUnloadedUnsubscribe;
 
             Content = new ScrollView
             {
@@ -46,7 +47,7 @@ namespace MauiPerfDebugOverlay.InternalControls
                         selectedData = DiagnosticsListener.Instance.GetAllNetwork().ToList();
 
                     if (selectedData.Any())
-                        GeminiService.Instance.AskForNetworkMetrics(selectedData);
+                        _ = GeminiService.Instance.AskForNetworkMetrics(selectedData);
 
                     drawable.ClearSelection();
                     _graphicsView.Invalidate();
@@ -77,7 +78,7 @@ namespace MauiPerfDebugOverlay.InternalControls
 
                     var selectedData = drawable.GetSelectedMetrics();
                     if (selectedData.Any())
-                        GeminiService.Instance.AskForNetworkMetrics(selectedData);
+                        _ = GeminiService.Instance.AskForNetworkMetrics(selectedData);
 
                     drawable.ClearSelection();
                     _graphicsView.Invalidate();
@@ -109,10 +110,34 @@ namespace MauiPerfDebugOverlay.InternalControls
             }
         }
 
+        // Metrics arrive from background threads, often many per second. Subscribe only while on
+        // screen (the services are app-lifetime singletons, so a permanent subscription would keep
+        // every page alive) and coalesce bursts into a single redraw on the UI thread.
+        private int _refreshPending;
+
+        private void OnLoadedSubscribe(object? sender, EventArgs e)
+        {
+            DiagnosticsListener.Instance.CollectionNetworkChanged -= Instance_CollectionChanged;
+            DiagnosticsListener.Instance.CollectionNetworkChanged += Instance_CollectionChanged;
+            Refresh();
+        }
+
+        private void OnUnloadedUnsubscribe(object? sender, EventArgs e)
+        {
+            DiagnosticsListener.Instance.CollectionNetworkChanged -= Instance_CollectionChanged;
+        }
+
         private void Instance_CollectionChanged(string arg1, string? arg2, object? arg3)
         {
-            if (this.IsVisible)
-                Application.Current.Dispatcher.Dispatch(Refresh);
+            if (Interlocked.Exchange(ref _refreshPending, 1) == 1)
+                return;
+
+            Dispatcher.Dispatch(() =>
+            {
+                Interlocked.Exchange(ref _refreshPending, 0);
+                if (IsVisible)
+                    Refresh();
+            });
         }
 
         public void Refresh()

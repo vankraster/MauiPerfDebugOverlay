@@ -254,8 +254,15 @@ namespace MauiPerfDebugOverlay.Services
 
         public int Count()
         {
-            return (_metrics.Count() > 0 ? _metrics.Count() + 1 : 0) +
-                   (_metricsExceptions.Count() > 0 ? _metricsExceptions.Count() + 1 : 0);
+            // Read under the same locks used by the writers: Dictionary is not safe for concurrent read/write.
+            int metrics, exceptions;
+            using (_lock.EnterScope())
+                metrics = _metrics.Count;
+            using (_lockExceptions.EnterScope())
+                exceptions = _metricsExceptions.Count;
+
+            return (metrics > 0 ? metrics + 1 : 0) +
+                   (exceptions > 0 ? exceptions + 1 : 0);
         }
 
 

@@ -54,6 +54,18 @@
         /// </summary>
         public string GeminiAPIKey { get; set; } = "";
 
+        /// <summary>
+        /// Gemini model used for AI analysis (default "gemini-3.8-flash").
+        /// </summary>
+        public string GeminiModel { get; set; } = "gemini-3.8-flash";
+
+        /// <summary>
+        /// Optional filter deciding whether the overlay is injected into a page. Return false to skip it.
+        /// Pages whose type name contains "Popup" (e.g. CommunityToolkit popups) are always skipped,
+        /// because wrapping their content breaks their layout.
+        /// </summary>
+        public Func<Page, bool>? AttachToPage { get; set; }
+
 
         /// <summary>
         /// Check NuGet once at startup for a newer release on the same major line and show a notice in the overlay.

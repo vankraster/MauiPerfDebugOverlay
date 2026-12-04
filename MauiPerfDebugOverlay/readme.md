@@ -90,7 +90,9 @@ public static class MauiProgram
              LoadTimeWarning = 200,
              LoadTimeDanger = 450,
              GeminiAPIKey = "YOUR_API_KEY", // optional
-             CheckForUpdates = true // default; set false to skip the NuGet update check
+             GeminiModel = "gemini-3.8-flash", // optional, default
+             CheckForUpdates = true, // default; set false to skip the NuGet update check
+             AttachToPage = page => page is not LoginPage // optional: choose which pages get the overlay
          });
      return builder.Build();
   }
@@ -133,6 +135,9 @@ Battery consumption metrics are only available on Android. Other platforms will 
 Networking metrics automatically monitor all HttpClient and HttpWebRequest requests without modifying existing code.
 
 
+Popup pages (e.g. CommunityToolkit.Maui popups) never get the overlay.
+
+
 On startup the overlay checks NuGet once for a newer stable release on the same major line (3.x for .NET 10) and shows a notice at the top of the overlay if one exists. The check is skipped silently when offline; disable it with CheckForUpdates = false.
 
 
@@ -149,6 +154,10 @@ PerformanceOverlayManager.Instance.Show() – show the overlay
 
 
 PerformanceOverlayManager.Instance.Hide() – hide the overlay
+
+
+
+PerformanceOverlayManager.Instance.Disable() – remove the overlay from all pages (Enable() turns it back on)
 
 ```
 

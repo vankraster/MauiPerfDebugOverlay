@@ -1,11 +1,5 @@
-﻿using MauiPerfDebugOverlay.InternalControls;
-using MauiPerfDebugOverlay.Models.Internal;
-using System;
-using System.Collections.Generic;
-using System.Linq;
+﻿using MauiPerfDebugOverlay.Models.Internal;
 using System.Reflection;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace MauiPerfDebugOverlay.Services
 {
@@ -22,73 +16,42 @@ namespace MauiPerfDebugOverlay.Services
             "ContentSize"
         };
 
-        //Method copied from https://github.com/davidortinau/Plugin.Maui.DebugOverlay
-        //original author David Ortinau
-        private Microsoft.Maui.Controls.Element GetCurrentActivePage()
+        /// <summary>
+        /// Dumps the page that contains <paramref name="origin"/> (normally the overlay itself).
+        /// Falls back to the active page of the first window.
+        /// </summary>
+        public TreeNode DumpCurrentPage(Element? origin = null)
         {
-            var mainPage = Microsoft.Maui.Controls.Application.Current?.MainPage;
-            if (mainPage == null)
-            {
-                return null;
-            }
-
-            // If the main page is a Shell, get the current page from it
-            if (mainPage is Microsoft.Maui.Controls.Shell shell)
-            {
-                // Try to get the current page from Shell
-                var currentPage = shell.CurrentPage;
-                if (currentPage != null)
-                {
-                    return currentPage;
-                }
-
-                // Fallback: try to navigate the Shell hierarchy
-                var currentItem = shell.CurrentItem;
-                if (currentItem != null)
-                {
-                    // Shell hierarchy: Shell -> ShellItem -> ShellSection -> ShellContent -> Page
-                    // currentItem is a ShellItem, so we need to get its current section, then current content
-                    var currentSection = currentItem.CurrentItem; // This gets the ShellSection
-                    if (currentSection != null)
-                    {
-                        var currentContent = currentSection.CurrentItem; // This gets the ShellContent
-                        if (currentContent?.Content is Microsoft.Maui.Controls.Page contentPage)
-                        {
-                            return contentPage;
-                        }
-                    }
-                }
-            }
-
-            // If the main page is a NavigationPage, get the current page
-            if (mainPage is Microsoft.Maui.Controls.NavigationPage navigationPage)
-            {
-                return navigationPage.CurrentPage;
-            }
-
-            // If the main page is a TabbedPage, get the current page
-            if (mainPage is Microsoft.Maui.Controls.TabbedPage tabbedPage)
-            {
-                return tabbedPage.CurrentPage;
-            }
-
-            // If the main page is a FlyoutPage, get the detail page
-            if (mainPage is Microsoft.Maui.Controls.FlyoutPage flyoutPage)
-            {
-                return flyoutPage.Detail;
-            }
-
-            // Default: return the main page itself
-            return mainPage;
-        }
-
-        public TreeNode DumpCurrentPage()
-        {
-            var currentPage = GetCurrentActivePage();
+            var currentPage = FindOwningPage(origin) ?? GetCurrentActivePage();
             if (currentPage == null)
                 return new TreeNode { Name = "NoActivePage" };
 
             return DumpElement(currentPage);
+        }
+
+        private static Page? FindOwningPage(Element? element)
+        {
+            for (var e = element; e != null; e = e.Parent)
+                if (e is Page page)
+                    return page;
+            return null;
+        }
+
+        // Based on https://github.com/davidortinau/Plugin.Maui.DebugOverlay (original author David Ortinau),
+        // using Window.Page instead of the obsolete Application.MainPage.
+        private static Page? GetCurrentActivePage()
+        {
+            var rootPage = Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault()?.Page;
+
+            return rootPage switch
+            {
+                null => null,
+                Shell shell => shell.CurrentPage,
+                NavigationPage navigationPage => navigationPage.CurrentPage,
+                TabbedPage tabbedPage => tabbedPage.CurrentPage,
+                FlyoutPage flyoutPage => flyoutPage.Detail,
+                _ => rootPage
+            };
         }
 
         private TreeNode DumpElement(Element element)
@@ -129,10 +92,6 @@ namespace MauiPerfDebugOverlay.Services
             else if (element is ScrollView scrollView && scrollView.Content is Element svElement)
             {
                 node.Children.Add(DumpElement(svElement));
-            }
-            else if (element is Frame frame && frame.Content is Element fElement)
-            {
-                node.Children.Add(DumpElement(fElement));
             }
             else if (element is Border border && border.Content is Element bElement)
             {
