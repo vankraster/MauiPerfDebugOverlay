@@ -13,6 +13,11 @@
             <Setter Property="FontSize" Value="12" />
             <Setter Property="TextColor" Value="Gray" />
         </Style>
+        <Style x:Key="HeaderButton" TargetType="Button">
+            <Setter Property="BackgroundColor" Value="Gray" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+        </Style>
     </ContentView.Resources>
 
     <!-- Border replaces Frame, which is obsolete since .NET 9 -->
@@ -34,57 +39,23 @@
 
         <Border.GestureRecognizers>
             <PanGestureRecognizer PanUpdated="OnPanUpdated" />
-            <TapGestureRecognizer Tapped="OnToggleCompactTapped" />
         </Border.GestureRecognizers>
 
         <VerticalStackLayout>
 
             <ScrollView Orientation="Horizontal">
                 <HorizontalStackLayout x:Name="HeaderStack">
-                    <!-- Tab 1: General Metrics -->
-                    <Button x:Name="BtnTabGeneral"
-                            Text="📊"
-                            BackgroundColor="Gray"
-                            Padding="0"
-                            Margin="0"
-                            CommandParameter="TabGeneral"
-                            Clicked="OnTabClicked" />
+                    <!-- Tabs -->
+                    <Button Text="📊" Style="{StaticResource HeaderButton}" CommandParameter="TabGeneral" Clicked="OnTabClicked" />
+                    <Button Text="📡" Style="{StaticResource HeaderButton}" CommandParameter="TabDiagnostics" Clicked="OnTabClicked" />
+                    <Button Text="🌐" Style="{StaticResource HeaderButton}" CommandParameter="TabNetwork" Clicked="OnTabClicked" />
+                    <Button Text="🌳" Style="{StaticResource HeaderButton}" CommandParameter="TabTree" Clicked="OnTabClicked" />
+                    <Button Text="📜" Style="{StaticResource HeaderButton}" CommandParameter="TabHistory" Clicked="OnTabClicked" />
+                    <Button Text="🤖" Style="{StaticResource HeaderButton}" CommandParameter="TabAI" Clicked="OnTabClicked" />
 
-                    <!-- Tab 2: Diagnostics Metrics -->
-                    <Button x:Name="BtnTabScroll"
-                            Text="📡"
-                            BackgroundColor="Gray"
-                            Padding="0"
-                            Margin="4,0"
-                            CommandParameter="TabDiagnostics"
-                            Clicked="OnTabClicked" />
-
-                    <!-- Tab 3: Network Metrics -->
-                    <Button x:Name="BtnTabNetwork"
-                            Text="🌐"
-                            BackgroundColor="Gray"
-                            Padding="0"
-                            Margin="0,0,4,0"
-                            CommandParameter="TabNetwork"
-                            Clicked="OnTabClicked" />
-
-                    <!-- Tab 4: Tree Init Time -->
-                    <Button x:Name="BtnTabTree"
-                            Text="🌳"
-                            BackgroundColor="Gray"
-                            Padding="0"
-                            Margin="0"
-                            CommandParameter="TabTree"
-                            Clicked="OnTabClicked" />
-
-                    <!-- Tab 5: AI Insights -->
-                    <Button x:Name="BtnTabAI"
-                            Text="🤖"
-                            BackgroundColor="Gray"
-                            Padding="0"
-                            Margin="4,0,0,0"
-                            CommandParameter="TabAI"
-                            Clicked="OnTabClicked" />
+                    <!-- Actions -->
+                    <Button x:Name="BtnCopy" Text="📋" Style="{StaticResource HeaderButton}" BackgroundColor="#555555" Clicked="OnCopyReportClicked" />
+                    <Button x:Name="BtnCompact" Text="➖" Style="{StaticResource HeaderButton}" BackgroundColor="#555555" Clicked="OnToggleCompactClicked" />
                 </HorizontalStackLayout>
             </ScrollView>
 
@@ -99,166 +70,26 @@
                    IsVisible="False"
                    Text="" />
 
-            <VerticalStackLayout x:Name="MetricsStack"
-                                 Spacing="2"
-                                 Margin="0,0,0,0">
+            <Label x:Name="StatusLabel"
+                   Style="{StaticResource MetricLabel}"
+                   TextColor="White"
+                   IsVisible="False" />
 
+            <!-- General tab: the score, then the sections built in code (see BuildSections). -->
+            <VerticalStackLayout x:Name="GeneralTab" Spacing="2">
                 <Label x:Name="ScoreLabel"
                        Style="{StaticResource MetricLabel}"
+                       FontSize="13"
                        Text="Overall: --/10" />
 
-                <Label x:Name="FpsLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="FPS: --" />
-
-                <Label x:Name="FrameTimeLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="FrameTime: -- ms" />
-
-                <Label x:Name="HitchLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="Last Hitch: none" />
-
-                <Label x:Name="HighestHitchLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="Highest Hitch: none" />
-
-                <Label x:Name="JankLabel"
+                <Label x:Name="CompactLabel"
                        Style="{StaticResource MetricLabel}"
-                       Text="Jank: --" />
-                <Label x:Name="LowFpsLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="1% Low FPS: --" />
+                       IsVisible="False" />
 
-                <BoxView HeightRequest="1"
-                         x:Name="BoxViewCpu"
-                         Color="Gray"
-                         Margin="0,4" />
-
-                <Label x:Name="CpuLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="CPU: --%" />
-
-                <Label x:Name="ThreadsLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="Threads: --" />
-
-                <BoxView HeightRequest="1"
-                         x:Name="BoxViewThreading"
-                         Color="Gray"
-                         Margin="0,4" />
-                <Label x:Name="ThreadPoolLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="ThreadPool: --" />
-                <Label x:Name="LockLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Lock contention: --" />
-
-                <BoxView HeightRequest="1"
-                         x:Name="BoxViewMemory_GC"
-                         Color="Gray"
-                         Margin="0,4" />
-
-                <Label x:Name="MemoryLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="Memory: -- MB" />
-
-                <Label x:Name="NativeMemoryLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Native heap: -- MB" />
-
-                <Label x:Name="GcLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="GC: --" />
-
-                <Label x:Name="GcPauseLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="GC pause: --" />
-                <Label x:Name="HeapLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Managed heap: -- MB" />
-
-                <Label x:Name="AllocLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="Alloc/sec: -- MB" />
-
-                <BoxView HeightRequest="1"
-                         x:Name="BoxViewExceptions"
-                         Color="Gray"
-                         Margin="0,4" />
-                <Label x:Name="ExceptionsLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Exceptions: --" />
-
-                <BoxView HeightRequest="1"
-                         x:Name="BoxViewJit"
-                         Color="Gray"
-                         Margin="0,4" />
-                <Label x:Name="JitLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="JIT: --" />
-
-                <BoxView HeightRequest="1"
-                         x:Name="BoxViewBattery"
-                         Color="Gray"
-                         Margin="0,4" />
-
-                <Label x:Name="BatteryLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="Battery consumption: --" />
-
-                <Label x:Name="BatteryLevelLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Battery: --" />
-
-                <BoxView HeightRequest="1"
-                         x:Name="BoxViewNetwork"
-                         Color="Gray"
-                         Margin="0,4" />
-
-                <Label x:Name="NetworkLabel"
-                       FontAttributes="Bold"
-                       FontSize="12"
-                       TextColor="Gray"
-                       Text="Network:" />
-
-                <BoxView HeightRequest="1"
-                         x:Name="BoxViewPage"
-                         Color="Gray"
-                         Margin="0,4" />
-                <Label x:Name="StartupLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Startup: --" />
-                <Label x:Name="PageLoadLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Page load: --" />
-                <Label x:Name="ElementsLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Elements: --" />
-                <Label x:Name="LeakLabel"
-                       Style="{StaticResource MetricLabel}"
-                       Text="Leaked pages: --" />
-
+                <!-- Limited to the page height in code (UpdateGeneralMaxHeight), so all sections stay reachable. -->
+                <ScrollView x:Name="GeneralScroll">
+                    <VerticalStackLayout x:Name="MetricsStack" Spacing="2" />
+                </ScrollView>
             </VerticalStackLayout>
 
             <controls:DiagnosticsMetricsView BackgroundColor="Transparent"
@@ -276,6 +107,10 @@
                                       HeightRequest="300"
                                       WidthRequest="300"
                                       x:Name="TheTreeView" />
+
+            <controls:HistoryView BackgroundColor="Transparent"
+                                  IsVisible="False"
+                                  x:Name="TheHistoryView" />
 
             <controls:AIViewControl BackgroundColor="Transparent"
                                     IsVisible="False"

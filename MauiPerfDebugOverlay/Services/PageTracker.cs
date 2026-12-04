@@ -1,3 +1,5 @@
+using MauiPerfDebugOverlay.Controls;
+using MauiPerfDebugOverlay.Models;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
@@ -25,6 +27,11 @@ namespace MauiPerfDebugOverlay.Services
         private static readonly ConditionalWeakTable<Page, StrongBox<long>> _handlerCreated = new();
         private static readonly ConditionalWeakTable<Page, object> _measuredPages = new();
 
+        private const int MaxNavigations = 50;
+        private static readonly List<NavigationRecord> _navigations = new();
+        private static readonly Lock _navigationsLock = new(); // also read from the public API, on any thread
+        private static readonly Process _process = Process.GetCurrentProcess();
+
         public static TimeSpan? StartupTime { get; private set; }
         public static double? LastPageLoadMs { get; private set; }
         public static string? LastPageLoadName { get; private set; }
@@ -47,34 +54,76 @@ namespace MauiPerfDebugOverlay.Services
                 _pages.Add(new TrackedPage { Page = new WeakReference<Page>(page), Name = page.GetType().Name });
 
             bool isFirstPage = StartupTime == null;
-
-            // A page that appears again (e.g. on back navigation) was already measured.
-            if (_measuredPages.TryGetValue(page, out _) && !isFirstPage)
-                return;
+            double memoryBefore = CurrentMemoryMb();
 
             void OnLoaded(object? sender, EventArgs e)
             {
                 page.Loaded -= OnLoaded;
                 // Dispatch once more so the first layout pass is included.
-                page.Dispatcher.Dispatch(() => Measure(page, isFirstPage));
+                page.Dispatcher.Dispatch(() => Measure(page, isFirstPage, memoryBefore));
             }
 
             if (page.IsLoaded)
-                page.Dispatcher.Dispatch(() => Measure(page, isFirstPage));
+                page.Dispatcher.Dispatch(() => Measure(page, isFirstPage, memoryBefore));
             else
                 page.Loaded += OnLoaded;
         }
 
-        private static void Measure(Page page, bool isFirstPage)
+        private static void Measure(Page page, bool isFirstPage, double memoryBefore)
         {
             if (isFirstPage && StartupTime == null)
                 StartupTime = RuntimeCounters.ElapsedSinceStart();
 
             // Read the start here, not on appearing: in Shell a page can appear before it gets its handler.
+            // A page shown again (e.g. on back navigation) keeps no load time.
+            double? loadMs = null;
             if (_measuredPages.TryAdd(page, new object()) && _handlerCreated.TryGetValue(page, out var created))
             {
-                LastPageLoadMs = Stopwatch.GetElapsedTime(created.Value).TotalMilliseconds;
+                loadMs = Stopwatch.GetElapsedTime(created.Value).TotalMilliseconds;
+                LastPageLoadMs = loadMs;
                 LastPageLoadName = page.GetType().Name;
+            }
+
+            var (count, depth) = MeasureVisualTree(page);
+
+            var record = new NavigationRecord
+            {
+                Timestamp = DateTime.Now,
+                PageName = page.GetType().Name,
+                LoadMs = loadMs,
+                MemoryBeforeMb = memoryBefore,
+                MemoryAfterMb = CurrentMemoryMb(),
+                ElementCount = count,
+                TreeDepth = depth
+            };
+
+            using (_navigationsLock.EnterScope())
+            {
+                _navigations.Add(record);
+                if (_navigations.Count > MaxNavigations)
+                    _navigations.RemoveAt(0);
+            }
+        }
+
+        /// <summary>
+        /// The last page appearances, oldest first.
+        /// </summary>
+        public static IReadOnlyList<NavigationRecord> GetNavigations()
+        {
+            using (_navigationsLock.EnterScope())
+                return _navigations.ToArray();
+        }
+
+        private static double CurrentMemoryMb()
+        {
+            try
+            {
+                _process.Refresh();
+                return _process.WorkingSet64 / (1024.0 * 1024.0);
+            }
+            catch
+            {
+                return GC.GetTotalMemory(false) / (1024.0 * 1024.0);
             }
         }
 
@@ -114,9 +163,9 @@ namespace MauiPerfDebugOverlay.Services
 
         /// <summary>
         /// Counts the visual elements under <paramref name="root"/> and the depth of its visual tree,
-        /// skipping <paramref name="exclude"/> (the overlay itself).
+        /// skipping the overlay.
         /// </summary>
-        public static (int Count, int Depth) MeasureVisualTree(IVisualTreeElement root, object? exclude)
+        public static (int Count, int Depth) MeasureVisualTree(IVisualTreeElement root)
         {
             int count = 0, maxDepth = 0;
             var stack = new Stack<(IVisualTreeElement Element, int Depth)>();
@@ -130,7 +179,7 @@ namespace MauiPerfDebugOverlay.Services
                     maxDepth = depth;
 
                 foreach (var child in element.GetVisualChildren())
-                    if (!ReferenceEquals(child, exclude))
+                    if (child is not PerformanceOverlayView)
                         stack.Push((child, depth + 1));
             }
 

@@ -44,33 +44,36 @@ The Windows target is only added when building on Windows. Tizen is commented ou
    - Stores the options in the `internal static PerformanceDebugOverlayExtensions.PerformanceOverlayOptions`. Every other component reads that global.
    - Turns on the `System.Diagnostics.Metrics.Meter.IsSupported` switch.
    - Starts the `DiagnosticsListener` singleton.
-   - If `ShowLoadTime` is set, appends a `ViewHandler.ViewMapper` mapping. The mapping times each `VisualElement` from mapping to `HandlerChanged` and stores the result in `LoadTimeMetricsStore`.
+   - If `ShowLoadTime` is set, appends a `ViewHandler.ViewMapper` mapping. The mapping times each `VisualElement` from mapping to `HandlerChanged` and stores the result in `LoadTimeMetricsStore`, a `ConditionalWeakTable` keyed by the element (entries go away with their elements).
    - On iOS, forces `ShowCPU_Usage = false`.
 2. `PerformanceOverlayManager.Instance.Enable()` (usually in `App` constructor):
    - Subscribes to `Application.Current.PageAppearing`.
    - On each `ContentPage`, if `Content` is not already an `AbsoluteLayout`, wraps it in one. Then adds one `PerformanceOverlayView`. Pages whose type name contains "Popup", and pages rejected by `options.AttachToPage`, are skipped.
    - `Show()` and `Hide()` toggle the overlay through the static `VisibilityChanged` / `LastVisibilityState` pair. `Disable()` stops injection and raises the internal `Disabled` event, and each overlay removes itself from its page.
 
-**Lifecycle rule:** the services are app-lifetime singletons, so overlays and tab views subscribe to their events only in `Loaded` and unsubscribe in `Unloaded`. Subscribing in a constructor keeps every page alive. The overlay starts its `IDispatcherTimer` and `FpsService` on `Loaded` and stops them on `Unloaded`. Singleton events fire on background threads, so handlers must `Dispatcher.Dispatch` before touching UI.
+**Lifecycle rule:** the services are app-lifetime singletons, so overlays and tab views subscribe to their events only in `Loaded` and unsubscribe in `Unloaded`. Subscribing in a constructor keeps every page alive. Each overlay calls `MetricsSampler.Attach` on `Loaded` and `Detach` on `Unloaded`; the sampler runs its timer and `FpsService` only while at least one overlay is attached. Most singleton events fire on background threads, so handlers must `Dispatcher.Dispatch` before touching UI (`MetricsSampler.SnapshotUpdated` is the exception: it fires on the UI thread).
 
 **Overlay UI (`Controls/PerformanceOverlayView.xaml[.cs]`):**
-- A large code-behind. It runs the metrics loop, computes values with EMA smoothing, derives the overall score, picks label colors, and handles dragging.
-- Tabs are switched by `Enums/TState`: General, Diagnostics, Tree, Network, AI. The AI tab exists only when `GeminiAPIKey` is set (`ViewTabAI`).
-- Each tab beyond General is a `GraphicsView` built from a View/Drawable pair in `InternalControls/`:
+- Only displays: it renders each `PerformanceSnapshot` from `MetricsSampler`. The General tab's sections are built in code (`BuildSections`): each row is a function from snapshot to (text, `MetricLevel`), colored by `options.Thresholds`; a row returning null is hidden. Sections fold on a header tap (state shared by all overlays); `ShowCharts` adds `SparklineView`s fed by the sampler history.
+- Header buttons: the tabs, 📋 (copy `PerformanceReport` to the clipboard) and ➖ (compact mode: score + one line). Dragging is a pan on the border.
+- Tabs are switched by `Enums/TState`: General, Diagnostics, Network, Tree, History, AI. Without `GeminiAPIKey` (`ViewTabAI`) the AI tab only explains how to set the key.
+- `HistoryView` (navigations, per-page summary, leaked pages) and `AIViewControl` (answer text + "Analyze current performance") are plain MAUI controls.
+- The Diagnostics, Network and Tree tabs are `GraphicsView`s built from a View/Drawable pair in `InternalControls/` (`AIDrawable` is unused):
   - `TreeViewControl` + `TreeDrawable`
   - `DiagnosticsMetricsView` + `DiagnosticsMetricsDrawable`
   - `DiagnosticsNetworkView` + `DiagnosticsNetworkDrawable`
-  - `AIViewControl` + `AIDrawable`
 
   These pairs draw custom canvas content and handle their own hit-testing for expand/collapse and "ask AI" taps. They are not built from MAUI controls.
 
 **Services (mostly singletons via `Instance`):**
 - `DiagnosticsListener`: a `MeterListener` that subscribes to every published instrument. It splits measurements into general metrics, exceptions and HTTP network metrics (`NetworkMetric`). Its own traffic is filtered out by `_ignoredHosts` (nuget.org, Gemini API).
-- `DumpCurrentPageService`: walks the current page's visual tree into `TreeNode`s and attaches load times from `LoadTimeMetricsStore`.
-- `GeminiService`: sends metrics, tree nodes and network data as prompts to the Gemini REST API. It raises `ResponseChanged`, which the AI tab consumes.
+- `MetricsSampler`: measures everything once per second on the UI thread (FPS/jank from `FpsService`, CPU, threads and thread pool, memory and GC, exceptions, JIT, battery, network summary, page info, overall score) into a `PerformanceSnapshot` (public model, `Models/`), keeps 2 minutes of history and raises `SnapshotUpdated`. Exposed publicly through `PerformanceOverlayManager` (`CurrentSnapshot`, `GetHistory()`, `GetNavigationHistory()`, `GetReport()`, `SnapshotUpdated`).
+- `PerformanceReport` (static): the text report (device, current values, 2-minute min/avg/max, navigations) used by 📋, the AI analysis and `GetReport()`.
+- `DumpCurrentPageService`: walks the current page's visual tree into `TreeNode`s and stores each element's load time (from `LoadTimeMetricsStore`) in `TreeNode.LoadTimeMs`.
+- `GeminiService`: sends metrics, tree nodes, network data or the whole `PerformanceReport` as prompts to the Gemini REST API. It raises `ResponseChanged`, which the AI tab consumes.
 - `VersionChecker`: the NuGet version check.
 - `RuntimeCounters` (static): exception counter (`FirstChanceException`) and the startup reference time. Initialized from `UsePerformanceDebugOverlay`.
-- `PageTracker` (static, UI thread only): startup time, page load time (from a `ViewMapper` entry that stamps each `ContentPage` when it gets its handler, to its first layout after `Loaded`), visual tree size, and leaked pages (still alive after a gen2 GC that ran after they left the window). Fed from `PerformanceOverlayManager.OnPageAppearing`.
+- `PageTracker` (static, UI thread only): startup time, page load time (from a `ViewMapper` entry that stamps each `ContentPage` when it gets its handler, to its first layout after `Loaded`), visual tree size, the navigation history (`NavigationRecord`, last 50), and leaked pages (still alive after a gen2 GC that ran after they left the window). Fed from `PerformanceOverlayManager.OnPageAppearing`.
 - Excluded or unused:
   - `NetworkProfiler.cs` is removed from compilation in the csproj. Network stats now come from `DiagnosticsListener`.
   - `ScrollMetricsBuffer` is unused (its scroll-tracking code was removed from the extensions file).

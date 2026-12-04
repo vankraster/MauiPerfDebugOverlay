@@ -43,6 +43,13 @@
 			- New options: ShowThreading (thread pool, lock contention), ShowExceptions, ShowJit, ShowPageInfo (startup, page load time, element count / depth, leaked pages), ShowOverallScore.
 			- Network summary on the General tab (requests, errors, average time, in flight) when ShowNetworkStats is on.
 			- Battery shows charge level and temperature (Android).
+			- General tab: collapsible sections, charts of the last 2 minutes (ShowCharts), scrolls when taller than the page. Compact mode moved to the ➖ button.
+			- Configurable color / score limits: PerformanceOverlayOptions.Thresholds.
+			- New History tab (📜): page appearances with load time, memory before / after, element count, per-page summary and leaked pages.
+			- Copy report (📋) and a data API: PerformanceOverlayManager.Instance.CurrentSnapshot, GetHistory(), GetNavigationHistory(), GetReport(), SnapshotUpdated.
+			- AI tab: "Analyze current performance" sends the whole report (current values, trend, navigations) to Gemini.
+			- One shared sampler for all overlays instead of one timer per page.
+			- Fixed: per-element load times were kept forever (memory grew with every element created); they are now released with their elements.
 		</PackageReleaseNotes>
 
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>

@@ -10,6 +10,9 @@ namespace MauiPerfDebugOverlay.Models.Internal
         public List<TreeNode> Children { get; set; } = new();
         public Dictionary<string, object>? Properties { get; set; }  // aici salvăm proprietățile
 
+        /// <summary>Load time of the element (mapping to HandlerChanged), if it was measured.</summary>
+        public double? LoadTimeMs { get; set; }
+
         public bool IsExpanded { get; set; } = true; // default: expandat
         public bool ArePropertiesExpanded { get; set; } = false;
 
@@ -20,7 +23,7 @@ namespace MauiPerfDebugOverlay.Models.Internal
             var indent = new string(' ', level * 2);
             var sb = new StringBuilder();
 
-            var selfMs = LoadTimeMetricsStore.Instance.GetSelfMsByNode(node);
+            var selfMs = LoadTimeMetricsStore.GetSelfMsByNode(node);
             sb.AppendLine($"{indent}- Node: {node.Name} | Time till HandlerChanged: {selfMs} ms");
 
             // 🔹 Proprietăți

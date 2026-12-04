@@ -61,6 +61,16 @@
         public bool ShowPageInfo { get; set; } = true;
 
         /// <summary>
+        /// Show small charts of the last 2 minutes (FPS, memory, allocations) in the General tab.
+        /// </summary>
+        public bool ShowCharts { get; set; } = true;
+
+        /// <summary>
+        /// Limits for the green / yellow / red colors and the overall score. The defaults suit phones.
+        /// </summary>
+        public PerformanceThresholds Thresholds { get; set; } = new();
+
+        /// <summary>
         /// Show init time per ms per component (VisualElement).
         /// Event that occurs from creation till HandlerChanged
         /// </summary>

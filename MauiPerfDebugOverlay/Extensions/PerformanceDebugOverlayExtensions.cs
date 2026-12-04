@@ -64,7 +64,7 @@ namespace MauiPerfDebugOverlay.Extensions
                         // One-shot: unsubscribe so re-mapping never stacks handlers or keeps the element alive.
                         ve.HandlerChanged -= OnHandlerChanged;
                         stopwatch.Stop();
-                        loadTimeMetricsStore.Add(ve.Id, stopwatch.Elapsed.TotalMilliseconds);
+                        loadTimeMetricsStore.Add(ve, stopwatch.Elapsed.TotalMilliseconds);
                     }
 
                     ve.HandlerChanged += OnHandlerChanged;

@@ -60,6 +60,7 @@ namespace MauiPerfDebugOverlay.Services
             {
                 Id = element.Id,
                 Name = element.GetType().Name,
+                LoadTimeMs = LoadTimeMetricsStore.Instance.GetValue(element),
                 Properties = element is BindableObject bo
                     ? DumpExplicitProperties(bo)
                     : null,

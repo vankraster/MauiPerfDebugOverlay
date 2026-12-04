@@ -1,4 +1,5 @@
-﻿using MauiPerfDebugOverlay.Services;
+﻿using MauiPerfDebugOverlay.Extensions;
+using MauiPerfDebugOverlay.Services;
 
 namespace MauiPerfDebugOverlay.InternalControls
 {
@@ -36,7 +37,8 @@ namespace MauiPerfDebugOverlay.InternalControls
                         "2. You can generate a free API key here:\n" +
                         "   https://aistudio.google.com/apikey\n" +
                         "\n" +
-                        "💡 Once set, the [Ask AI] button will become visible in the Tree Tab."
+                        "💡 Once set, this tab gets an \"Analyze current performance\" button,\n" +
+                        "   and [Ask AI] buttons appear in the Diagnostics, Network and Tree tabs."
             };
 
             Loaded += (_, _) =>
@@ -49,11 +51,31 @@ namespace MauiPerfDebugOverlay.InternalControls
                     _label.Text = GeminiService.Instance.LastAnalyzerResponse;
             };
             Unloaded += (_, _) => GeminiService.Instance.ResponseChanged -= Instance_ResponseChanged;
-            Content = new ScrollView
+            var analyzeButton = new Button
+            {
+                Text = "Analyze current performance",
+                FontSize = 12,
+                Padding = new Thickness(8, 4),
+                HorizontalOptions = LayoutOptions.Start,
+                // Without a key the label explains how to add one.
+                IsVisible = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ViewTabAI
+            };
+            analyzeButton.Clicked += (_, _) => _ = GeminiService.Instance.AskForPerformanceReport(PerformanceReport.Build());
+
+            var scroll = new ScrollView
             {
                 Orientation = ScrollOrientation.Both,
                 Content = _label // _graphicsView
             };
+
+            var grid = new Grid
+            {
+                RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) },
+                RowSpacing = 6
+            };
+            grid.Add(analyzeButton, 0, 0);
+            grid.Add(scroll, 0, 1);
+            Content = grid;
         }
 
         // Raised from a background thread once the HTTP call completes.

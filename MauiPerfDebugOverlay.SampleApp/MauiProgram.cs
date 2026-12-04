@@ -25,6 +25,7 @@ namespace MauiPerfDebugOverlay.SampleApp
                     ShowExceptions = true,
                     ShowJit = true,
                     ShowPageInfo = true,
+                    ShowCharts = true,
                     CheckForUpdates = true,
                     LoadTimeDanger = 450,
                     LoadTimeWarning = 200,

@@ -105,6 +105,41 @@ namespace MauiPerfDebugOverlay.Services
         }
 
 
+        #region Data API
+
+        /// <summary>
+        /// The latest sample, or null before the first one. Samples are taken once per second while an overlay
+        /// is on screen (also while hidden with <see cref="Hide"/>), not after <see cref="Disable"/>.
+        /// </summary>
+        public Models.PerformanceSnapshot? CurrentSnapshot => MetricsSampler.Instance.Last;
+
+        /// <summary>
+        /// The samples of the last 2 minutes, oldest first.
+        /// </summary>
+        public IReadOnlyList<Models.PerformanceSnapshot> GetHistory() => MetricsSampler.Instance.GetHistory();
+
+        /// <summary>
+        /// The last page appearances (requires ShowPageInfo), oldest first.
+        /// </summary>
+        public IReadOnlyList<Models.NavigationRecord> GetNavigationHistory() => PageTracker.GetNavigations();
+
+        /// <summary>
+        /// A plain-text report (device, current values, 2-minute trend, navigation history), e.g. to attach to a bug report.
+        /// The overlay's 📋 button copies the same report to the clipboard.
+        /// </summary>
+        public string GetReport() => PerformanceReport.Build();
+
+        /// <summary>
+        /// Raised on the UI thread after each sample. Unsubscribe when done: the manager lives as long as the app.
+        /// </summary>
+        public event Action<Models.PerformanceSnapshot>? SnapshotUpdated
+        {
+            add => MetricsSampler.Instance.SnapshotUpdated += value;
+            remove => MetricsSampler.Instance.SnapshotUpdated -= value;
+        }
+
+        #endregion
+
         public event Action<bool>? VisibilityChanged;
         public static bool LastVisibilityState = true;
 

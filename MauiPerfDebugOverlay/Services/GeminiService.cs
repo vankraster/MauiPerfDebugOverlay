@@ -197,6 +197,32 @@ namespace MauiPerfDebugOverlay.Services
             return AskAsync("Waiting the response from Gemini while analyzing all collected metrics...", prompt);
         }
 
+        /// <summary>
+        /// Analysis of the whole app: current values, 2-minute trend and navigation history (see PerformanceReport).
+        /// </summary>
+        internal Task AskForPerformanceReport(string report)
+        {
+            string prompt = $@"I have a performance report from a .NET MAUI app, collected by an in-app performance overlay.
+                            {CultureInfo.CurrentCulture.GetCultureDetailsForAI()}
+                      It contains the current values, the min / avg / max over the last minutes, and the page navigation history
+                      (load time, memory before and after, element count and tree depth for each page).
+
+                      Please analyze it for **real issues**, following these strict rules:
+
+                      1. Performance: Identify only CLEAR problems visible in the values (e.g. low FPS or high jank, GC pauses,
+                         thread pool queue growing (starvation), many exceptions per second, slow page loads, heavy pages).
+                      2. Memory: Point out memory that keeps growing across navigations, and any leaked pages (pages still in memory
+                         after they left the navigation stack), with the usual causes for them.
+                      3. Correlations: Mention only relations that the data supports (e.g. high allocation rate together with GC pauses and jank).
+                      4. Avoid generic advice. If nothing is wrong in a category, say ""No clear issues detected"".
+                      5. Answer briefly, structured as: Performance, Memory, Pages, Recommendations (most important first).
+
+                      Report:
+                      {report}";
+
+            return AskAsync("Waiting the response from Gemini while analyzing the performance report...", prompt);
+        }
+
         internal Task AskForSingleMetric(string key, object value)
         {
 

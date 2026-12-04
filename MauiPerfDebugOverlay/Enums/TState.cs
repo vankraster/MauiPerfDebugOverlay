@@ -6,6 +6,7 @@
         TabDiagnostics,
         TabTree,
         TabNetwork,
+        TabHistory,
         TabAI
     }
 }

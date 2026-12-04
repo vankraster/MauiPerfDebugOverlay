@@ -15,7 +15,7 @@ A real-time performance overlay for .NET MAUI that tracks FPS, CPU, memory, GC, 
 ---
 
 
-Overall score (0–10) – built from the enabled metrics; stays visible in compact mode
+Overall score (0–10) – built from the enabled metrics and your thresholds; stays visible in compact mode
 
 FPS \& FrameTime – calculated using EMA (Exponential Moving Average)
 
@@ -39,7 +39,15 @@ Network stats – requests, failed requests, average request time, requests in f
 
 Page info – startup time, page load time, visual element count and tree depth, and pages still in memory after they left the navigation stack (possible leaks)
 
-Compact / Expanded view – show/hide individual metrics
+Charts – small charts of the last 2 minutes for FPS, CPU, memory and allocations
+
+Collapsible sections – tap a section title (Frame, CPU, Memory, …) to fold it; the ➖ button switches to a one-line compact view
+
+Configurable thresholds – the green / yellow / red limits (e.g. memory for tablets) through PerformanceOverlayOptions.Thresholds
+
+History tab (📜) – every page appearance with load time, memory before / after and element count, a summary per page, and the leaked pages
+
+Copy report (📋) – copies a text report (device, current values, 2-minute trend, navigation history) to the clipboard, ready for a bug report
 
 Live drag \& reposition – move the overlay freely at runtime
 
@@ -51,7 +59,7 @@ Collapse/Expand tree view items
 
 Scrollable TreeView
 
-AI assistance for performance improvement suggestions ( use your own Gemini API key )
+AI assistance for performance improvement suggestions ( use your own Gemini API key ): "Analyze current performance" in the AI tab sends the whole report, plus [Ask AI] in the Diagnostics, Network and Tree tabs
 
 \## Installation
 ---
@@ -115,6 +123,8 @@ public static class MauiProgram
              ShowExceptions = true,
              ShowJit = false,
              ShowPageInfo = true,
+             ShowCharts = true,
+             Thresholds = new PerformanceThresholds { MemoryWarningMb = 500, MemoryDangerMb = 800 }, // optional, defaults suit phones
              LoadTimeWarning = 200,
              LoadTimeDanger = 450,
              GeminiAPIKey = "YOUR_API_KEY", // optional
@@ -192,6 +202,23 @@ PerformanceOverlayManager.Instance.Hide() – hide the overlay
 
 
 PerformanceOverlayManager.Instance.Disable() – remove the overlay from all pages (Enable() turns it back on)
+
+```
+
+
+The data is also available in code, e.g. for logs or automated UI tests:
+
+```bash
+
+PerformanceOverlayManager.Instance.CurrentSnapshot – the latest sample (PerformanceSnapshot), taken once per second while an overlay is on screen
+
+PerformanceOverlayManager.Instance.GetHistory() – the samples of the last 2 minutes
+
+PerformanceOverlayManager.Instance.GetNavigationHistory() – the page appearances (NavigationRecord)
+
+PerformanceOverlayManager.Instance.GetReport() – the same text report as the 📋 button
+
+PerformanceOverlayManager.Instance.SnapshotUpdated += snapshot => ... – raised on the UI thread after each sample (unsubscribe when done)
 
 ```
 

@@ -1,91 +1,36 @@
 ﻿using MauiPerfDebugOverlay.Models.Internal;
+using System.Runtime.CompilerServices;
 
 namespace MauiPerfDebugOverlay.Services
 {
     /// <summary>
-    /// Thread-safe storage for load times per element.
-    /// Key = element Id, Value = load time in ms.
+    /// Load time per element, in ms. The table holds the elements weakly: an entry disappears with its
+    /// element, so long sessions (lists, navigation) do not grow it without bound.
     /// </summary>
     internal class LoadTimeMetricsStore
     {
         private static readonly Lazy<LoadTimeMetricsStore> _instance = new(() => new LoadTimeMetricsStore());
         public static LoadTimeMetricsStore Instance => _instance.Value;
 
-        private readonly Dictionary<Guid, double> _metrics = new();
-        private readonly Lock _lock = new();
+        private readonly ConditionalWeakTable<Element, StrongBox<double>> _metrics = new();
+
+        public void Add(Element element, double ms) =>
+            _metrics.AddOrUpdate(element, new StrongBox<double>(ms));
+
+        public double? GetValue(Element element) =>
+            _metrics.TryGetValue(element, out var box) ? box.Value : null;
 
         /// <summary>
-        /// Raised whenever the metrics collection changes.
-        /// Arguments: action type ("Add" or "Clear"), element Id, load time (if applicable).
+        /// Time spent in the node itself: its own load time minus its children's, when that is consistent.
         /// </summary>
-        public event Action<string, Guid?, double?>? CollectionChanged;
-
-        public void Add(Guid id, double ms)
+        internal static double GetSelfMsByNode(TreeNode treeNode)
         {
-            using (_lock.EnterScope())
-            {
-                _metrics[id] = ms;
-            }
+            double totalMs = treeNode.LoadTimeMs ?? 0;
+            double childrenMs = treeNode.Children.Sum(c => c.LoadTimeMs ?? 0);
 
-            // Notify subscribers
-            CollectionChanged?.Invoke("Add", id, ms);
-        }
-
-        public void Clear()
-        {
-            using (_lock.EnterScope())
-            {
-                _metrics.Clear();
-            }
-
-            // Notify subscribers
-            CollectionChanged?.Invoke("Clear", null, null);
-        }
-
-        public double? GetValue(Guid id)
-        {
-            using (_lock.EnterScope())
-            {
-                return _metrics.TryGetValue(id, out var value) ? value : (double?)null;
-            }
-        }
-        public IReadOnlyDictionary<Guid, double> GetAll()
-        {
-            using (_lock.EnterScope())
-            {
-                return new Dictionary<Guid, double>(_metrics);
-            }
-        }
-
-        internal double GetSumOfChildrenInMs(TreeNode treeNode)
-        {
-            double sum = 0;
-            using (_lock.EnterScope())
-            {
-                foreach (var node in treeNode.Children)
-                    sum += (_metrics.TryGetValue(node.Id, out var value) ? value : 0d);
-            }
-            return sum;
-        }
-
-        internal double GetSelfMsByNode(TreeNode treeNode)
-        {
-            double totalMs = 0;
-            double childrenMs = 0;
-
-            using (_lock.EnterScope())
-            {
-                _metrics.TryGetValue(treeNode.Id, out totalMs);
-
-                foreach (var node in treeNode.Children)
-                    childrenMs += (_metrics.TryGetValue(node.Id, out var innerChildrenMs) ? innerChildrenMs : 0d);
-            }
-
-            var selfMs = totalMs;
-            if (childrenMs > 0 && totalMs >= childrenMs)
-                selfMs = totalMs - childrenMs;
-
-            return selfMs;
+            return childrenMs > 0 && totalMs >= childrenMs
+                ? totalMs - childrenMs
+                : totalMs;
         }
     }
 }

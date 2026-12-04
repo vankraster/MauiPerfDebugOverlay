@@ -54,7 +54,7 @@ namespace MauiPerfDebugOverlay.InternalControls
             }
 
 
-            var selfMs = LoadTimeMetricsStore.Instance.GetSelfMsByNode(node);
+            var selfMs = LoadTimeMetricsStore.GetSelfMsByNode(node);
 
             // 1️⃣ simbol expand/collapse
             string expandSymbol = node.Children.Count > 0 ? (node.IsExpanded ? "[-]" : "[+]") : "   ";
@@ -153,7 +153,7 @@ namespace MauiPerfDebugOverlay.InternalControls
                 canvas.FillRectangle(nodeRect);
             }
 
-            var selfMs = LoadTimeMetricsStore.Instance.GetSelfMsByNode(node);
+            var selfMs = LoadTimeMetricsStore.GetSelfMsByNode(node);
 
             // 🔹 simbol expand/collapse copii
             string expandSymbol = node.Children.Count > 0 ? (node.IsExpanded ? "[-]" : "[+]") : "   ";
