@@ -120,6 +120,9 @@ namespace MauiPerfDebugOverlay.Controls
 
             this.IsVisible = PerformanceOverlayManager.LastVisibilityState;
             PerformanceOverlayManager.Instance.VisibilityChanged += Instance_VisibilityChanged;
+
+            Loaded += OnLoadedVersionNotice;
+            Unloaded += OnUnloadedVersionNotice;
         }
 
         private void Instance_VisibilityChanged(bool obj)
@@ -615,16 +618,34 @@ namespace MauiPerfDebugOverlay.Controls
         #endregion
 
 
-        protected override void OnSizeAllocated(double width, double height)
-        {
-            base.OnSizeAllocated(width, height);
+        #region New version notice
 
-            if (!string.IsNullOrEmpty(VersionChecker.NewVersionLabelText))
-            {
-                NewVersionLabel.Text = VersionChecker.NewVersionLabelText;
-                NewVersionLabel.IsVisible = true;
-            }
+        // The check may finish before or after this overlay is created: show the stored result
+        // when loaded, and listen for a late result only while attached (avoids leaking pages
+        // through the static event).
+        private void OnLoadedVersionNotice(object? sender, EventArgs e)
+        {
+            VersionChecker.NewVersionAvailable -= OnNewVersionAvailable;
+            VersionChecker.NewVersionAvailable += OnNewVersionAvailable;
+            ShowNewVersionNotice(VersionChecker.NewVersionLabelText);
         }
+
+        private void OnUnloadedVersionNotice(object? sender, EventArgs e) =>
+            VersionChecker.NewVersionAvailable -= OnNewVersionAvailable;
+
+        private void OnNewVersionAvailable(string text) =>
+            Dispatcher.Dispatch(() => ShowNewVersionNotice(text));
+
+        private void ShowNewVersionNotice(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return;
+
+            NewVersionLabel.Text = text;
+            NewVersionLabel.IsVisible = true;
+        }
+
+        #endregion
 
 
 

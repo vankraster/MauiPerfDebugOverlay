@@ -1,0 +1,81 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`PerformanceDebugOverlay` (NuGet package) is a .NET MAUI class library that injects a draggable performance HUD into every page of a host app. It shows FPS, frame time and hitches, CPU and threads, memory, GC and allocation rate, battery (Android only), `System.Diagnostics.Metrics` instruments, HTTP traffic, a load-time tree of the current page's components, and optional Gemini AI analysis.
+
+## Branches and versions
+
+Each .NET version has its own long-lived branch. Each branch has its own package major version:
+
+| Branch   | TFM    | Package version |
+|----------|--------|-----------------|
+| `master` | net8.0  | 1.x |
+| `Net9`   | net9.0  | 2.x |
+| `Net10`  | net10.0 | 3.x |
+
+A fix usually has to be ported to the other branches. The version, release notes and description are in `MauiPerfDebugOverlay/MauiPerfDebugOverlay.csproj`. `PerformanceOverlayManager.Enable()` checks NuGet for a newer release with the same major version as the library's assembly version, so `<Version>` in the csproj must keep the branch's major.
+
+## Build
+
+There are no tests and no lint setup. `GeneratePackageOnBuild` is on, so building the library also produces the `.nupkg`.
+
+```bash
+# Library (+ nupkg)
+dotnet build MauiPerfDebugOverlay/MauiPerfDebugOverlay.csproj -c Release
+
+# Single target framework (faster)
+dotnet build MauiPerfDebugOverlay/MauiPerfDebugOverlay.csproj -f net10.0-android
+dotnet build MauiPerfDebugOverlay/MauiPerfDebugOverlay.csproj -f net10.0-windows10.0.19041.0
+
+# Sample app (references the library by ProjectReference); solution lives inside the sample folder
+dotnet build MauiPerfDebugOverlay.SampleApp/MauiPerfDebugOverlay.SampleApp.sln
+dotnet build MauiPerfDebugOverlay.SampleApp/MauiPerfDebugOverlay.SampleApp.csproj -t:Run -f net10.0-android
+```
+
+The Windows target is only added when building on Windows. Tizen is commented out.
+
+## Architecture
+
+**Wiring (two steps in the host app):**
+1. `builder.UsePerformanceDebugOverlay(options)` in `Extensions/PerformanceDebugOverlayExtensions.cs`:
+   - Stores the options in the `internal static PerformanceDebugOverlayExtensions.PerformanceOverlayOptions`. Every other component reads that global.
+   - Turns on the `System.Diagnostics.Metrics.Meter.IsSupported` switch.
+   - Starts the `DiagnosticsListener` singleton.
+   - If `ShowLoadTime` is set, appends a `ViewHandler.ViewMapper` mapping. The mapping times each `VisualElement` from mapping to `HandlerChanged` and stores the result in `LoadTimeMetricsStore`.
+   - On iOS, forces `ShowCPU_Usage = false`.
+2. `PerformanceOverlayManager.Instance.Enable()` (usually in `App` constructor):
+   - Subscribes to `Application.Current.PageAppearing`.
+   - On each `ContentPage`, if `Content` is not already an `AbsoluteLayout`, wraps it in one. Then adds one `PerformanceOverlayView` and calls `Start()`.
+   - `Show()` and `Hide()` toggle the overlay through the static `VisibilityChanged` / `LastVisibilityState` pair.
+
+**Overlay UI (`Controls/PerformanceOverlayView.xaml[.cs]`):**
+- A large code-behind. It runs the metrics loop, computes values with EMA smoothing, derives the overall score, picks label colors, and handles dragging.
+- Tabs are switched by `Enums/TState`: General, Diagnostics, Tree, Network, AI. The AI tab exists only when `GeminiAPIKey` is set (`ViewTabAI`).
+- Each tab beyond General is a `GraphicsView` built from a View/Drawable pair in `InternalControls/`:
+  - `TreeViewControl` + `TreeDrawable`
+  - `DiagnosticsMetricsView` + `DiagnosticsMetricsDrawable`
+  - `DiagnosticsNetworkView` + `DiagnosticsNetworkDrawable`
+  - `AIViewControl` + `AIDrawable`
+
+  These pairs draw custom canvas content and handle their own hit-testing for expand/collapse and "ask AI" taps. They are not built from MAUI controls.
+
+**Services (mostly singletons via `Instance`):**
+- `DiagnosticsListener`: a `MeterListener` that subscribes to every published instrument. It splits measurements into general metrics, exceptions and HTTP network metrics (`NetworkMetric`). Its own traffic is filtered out by `_ignoredHosts` (nuget.org, Gemini API).
+- `DumpCurrentPageService`: walks the current page's visual tree into `TreeNode`s and attaches load times from `LoadTimeMetricsStore`.
+- `GeminiService`: sends metrics, tree nodes and network data as prompts to the Gemini REST API. It raises `ResponseChanged`, which the AI tab consumes.
+- `VersionChecker`: the NuGet version check.
+- Excluded or unused:
+  - `NetworkProfiler.cs` is removed from compilation in the csproj. Network stats now come from `DiagnosticsListener`.
+  - `ScrollMetricsBuffer` and its scroll-tracking code in the extensions file are commented out.
+
+**Platform code (`Platforms/<OS>/`):**
+- Each platform implements `IFpsService` as `FpsService` in the shared `MauiPerfDebugOverlay.Platforms` namespace. The overlay does `new FpsService()` and multi-targeting picks the right one. Android uses `Choreographer`.
+- A new platform-specific service follows the same pattern: same class name and namespace in each platform folder, or `#if ANDROID` guards as used for `BatteryService`.
+
+## Conventions
+
+- Many code comments are in Romanian.
+- `MauiPerfDebugOverlay/readme.md` is the README packed into the NuGet package. The root `README.md` is the GitHub one and is out of date (it still shows v1.0.6). Update the package readme when public options or features change.

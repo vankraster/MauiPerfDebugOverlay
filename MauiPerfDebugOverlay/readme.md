@@ -87,9 +87,10 @@ public static class MauiProgram
              ShowFrame = true,
              ShowMemory = true,
              ShowLoadTime = true,
-             LoadTimeDanger = 200,
-             LoadTimeWarning = 450
-             GeminiAPIKey = "YOUR_API_KEY" // optional
+             LoadTimeWarning = 200,
+             LoadTimeDanger = 450,
+             GeminiAPIKey = "YOUR_API_KEY", // optional
+             CheckForUpdates = true // default; set false to skip the NuGet update check
          });
      return builder.Build();
   }
@@ -130,6 +131,9 @@ Battery consumption metrics are only available on Android. Other platforms will 
 
 
 Networking metrics automatically monitor all HttpClient and HttpWebRequest requests without modifying existing code.
+
+
+On startup the overlay checks NuGet once for a newer stable release on the same major line (3.x for .NET 10) and shows a notice at the top of the overlay if one exists. The check is skipped silently when offline; disable it with CheckForUpdates = false.
 
 
 Overlay is fully configurable and extensible.

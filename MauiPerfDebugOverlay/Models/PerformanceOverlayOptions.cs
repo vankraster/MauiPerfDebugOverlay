@@ -55,6 +55,13 @@
         public string GeminiAPIKey { get; set; } = "";
 
 
+        /// <summary>
+        /// Check NuGet once at startup for a newer release on the same major line and show a notice in the overlay.
+        /// Set to false to avoid the network call (e.g. offline or restricted environments).
+        /// </summary>
+        public bool CheckForUpdates { get; set; } = true;
+
+
         internal bool ViewTabAI => !string.IsNullOrWhiteSpace(GeminiAPIKey);
     }
 }

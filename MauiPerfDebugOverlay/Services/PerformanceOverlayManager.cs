@@ -1,6 +1,6 @@
 ﻿using MauiPerfDebugOverlay.Controls;
 using Microsoft.Maui.Layouts;
-using System.Reflection;
+using MauiPerfDebugOverlay.Extensions;
 
 namespace MauiPerfDebugOverlay.Services
 {
@@ -20,25 +20,20 @@ namespace MauiPerfDebugOverlay.Services
         /// </summary>
         public void Enable()
         {
-            Application.Current.PageAppearing += OnPageAppearing;
+            if (_enabled)
+                return;
 
-            #region CheckLatestVersion
-            //https://api.nuget.org/v3-flatcontainer/PerformanceDebugOverlay/index.json
+            var app = Application.Current
+                ?? throw new InvalidOperationException("PerformanceOverlayManager.Enable() must be called after the MAUI Application is created (e.g. in the App constructor).");
 
+            app.PageAppearing += OnPageAppearing;
+            _enabled = true;
 
-            Task.Run(async () =>
-            {
-                int majorLine = 1; // sau 2, depinde de linia ta de .NET 
-                string currentVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0";
-
-                var latestVersion = VersionChecker.GetLatestNugetVersionForMajor(majorLine);
-
-                if (VersionChecker.IsNewerVersionAvailable(currentVersion, latestVersion))
-                    VersionChecker.NewVersionLabelText = $"New version {latestVersion} available on NuGet!";
-
-            });
-            #endregion
+            if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions?.CheckForUpdates ?? true)
+                _ = VersionChecker.CheckForUpdatesAsync();
         }
+
+        private bool _enabled;
 
         private void OnPageAppearing(object? sender, Page page)
         {
