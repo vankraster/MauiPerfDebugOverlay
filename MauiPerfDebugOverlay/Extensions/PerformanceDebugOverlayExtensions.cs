@@ -14,6 +14,7 @@ namespace MauiPerfDebugOverlay.Extensions
         internal static PerformanceOverlayOptions PerformanceOverlayOptions { get; private set; } = new();
 
         private static bool _loadTimeMappingAdded;
+        private static bool _pageMappingAdded;
 
         public static MauiAppBuilder UsePerformanceDebugOverlay(this MauiAppBuilder builder, PerformanceOverlayOptions? options = null)
         {
@@ -30,6 +31,20 @@ namespace MauiPerfDebugOverlay.Extensions
 
             // Start listening to System.Diagnostics.Metrics as early as possible.
             _ = DiagnosticsListener.Instance;
+
+            RuntimeCounters.Initialize(countExceptions: options.ShowExceptions);
+
+            if (options.ShowPageInfo && !_pageMappingAdded)
+            {
+                _pageMappingAdded = true;
+
+                // Page load time is measured from the moment the page gets its handler.
+                ViewHandler.ViewMapper.AppendToMapping("MeasurePageLoad", (handler, view) =>
+                {
+                    if (view is ContentPage page)
+                        PageTracker.OnPageHandlerCreated(page);
+                });
+            }
 
             if (options.ShowLoadTime && !_loadTimeMappingAdded)
             {

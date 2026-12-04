@@ -59,6 +59,9 @@ namespace MauiPerfDebugOverlay.Services
 
         private void OnPageAppearing(object? sender, Page page)
         {
+            if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowPageInfo)
+                PageTracker.OnPageAppearing(page);
+
             if (page is not ContentPage contentPage || contentPage.Content == null || !ShouldAttach(page))
                 return;
 

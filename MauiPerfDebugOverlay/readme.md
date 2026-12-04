@@ -1,28 +1,40 @@
-\## PerformanceDebugOverlay (v3.0.0)
+\## PerformanceDebugOverlay (v3.1.0)
 ---
   
 A real-time performance overlay for .NET MAUI that tracks FPS, CPU, memory, GC, battery, and network usage, while providing a load-time component tree—all without major changes to your app code.
 
 
 
-![Overlay Screenshot](https://raw.githubusercontent.com/vankraster/MauiPerfDebugOverlay/refs/heads/master/MauiPerfDebugOverlay.SampleApp/overlay/overlay-screenshot-203.png)
+![Overlay Screenshot](https://raw.githubusercontent.com/vankraster/MauiPerfDebugOverlay/refs/heads/master/MauiPerfDebugOverlay.SampleApp/overlay/overlay-screenshot-310.png)
 
 
 \## Features
 ---
 
 
+Overall score (0–10) – built from the enabled metrics; stays visible in compact mode
+
 FPS \& FrameTime – calculated using EMA (Exponential Moving Average)
+
+Jank \& 1% low FPS – dropped frames per second and the FPS of the slowest 1% of frames; last and highest hitch (> 200 ms)
 
 CPU usage – per-process CPU utilization ( not available on iOS )
 
-Memory usage – current memory and allocations/sec
+Memory usage – current and peak memory, allocations/sec, native heap (Android)
 
-GC activity – collections per generation
+GC activity – collections per generation, % of time paused by GC, managed heap size and fragmentation
 
-Battery consumption – approximate consumption in mW (Android only)
+Threading – thread pool threads, queued work items (starvation), completed items/sec, lock contentions/sec
 
-Network stats – total requests, bytes sent/received, average request time  + AI
+Exceptions – thrown exceptions per second (including caught ones) and the type of the last one
+
+JIT – compiled methods and compilation time (optional)
+
+Battery – approximate consumption in mW, charge level and temperature (Android only)
+
+Network stats – requests, failed requests, average request time, requests in flight  + AI
+
+Page info – startup time, page load time, visual element count and tree depth, and pages still in memory after they left the navigation stack (possible leaks)
 
 Compact / Expanded view – show/hide individual metrics
 
@@ -45,7 +57,7 @@ Add the NuGet package to your project:
 
 
 
-dotnet add package PerformanceDebugOverlay --version 3.0.0
+dotnet add package PerformanceDebugOverlay --version 3.1.0
 
 
 
@@ -87,6 +99,11 @@ public static class MauiProgram
              ShowFrame = true,
              ShowMemory = true,
              ShowLoadTime = true,
+             ShowOverallScore = true,
+             ShowThreading = true,
+             ShowExceptions = true,
+             ShowJit = false,
+             ShowPageInfo = true,
              LoadTimeWarning = 200,
              LoadTimeDanger = 450,
              GeminiAPIKey = "YOUR_API_KEY", // optional
@@ -131,8 +148,14 @@ The overlay will appear automatically and is interactive.
 Battery consumption metrics are only available on Android. Other platforms will display N/A.
 
 
+Leaked pages: a page is reported when it is still in memory after a full (gen2) GC that ran after it left the navigation stack. Usual causes are event handlers on long-lived objects, static references or view models that outlive the page. Pages you keep on purpose (e.g. registered as singletons) are reported too.
 
-Networking metrics automatically monitor all HttpClient and HttpWebRequest requests without modifying existing code.
+
+Page load is measured from the moment the page gets its handler until its first layout after Loaded, so the page constructor (InitializeComponent) is not included.
+
+
+
+Networking metrics automatically monitor all HttpClient requests without modifying existing code.
 
 
 Popup pages (e.g. CommunityToolkit.Maui popups) never get the overlay.

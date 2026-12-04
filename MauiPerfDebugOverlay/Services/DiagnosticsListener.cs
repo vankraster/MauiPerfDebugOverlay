@@ -13,6 +13,12 @@ namespace MauiPerfDebugOverlay.Services
         private readonly List<NetworkMetric> _networkMetrics = new();
         private readonly Lock _lockNetwork = new();
 
+        // Running HTTP totals for the summary on the General tab (the list above keeps only the last 100 entries).
+        private long _httpRequests;
+        private long _httpErrors;
+        private double _httpTotalDurationMs;
+        private long _httpActiveRequests;
+
         private readonly Dictionary<string, object> _metricsExceptions = new();
         private readonly Lock _lockExceptions = new();
 
@@ -120,6 +126,8 @@ namespace MauiPerfDebugOverlay.Services
                 // Stochează și în lista de rețea pentru analiză ulterioară
                 using (_lockNetwork.EnterScope())
                 {
+                    UpdateHttpSummary(metricName, value, tags);
+
                     _networkMetrics.Insert(0, new NetworkMetric
                     {
                         Name = metricName,
@@ -157,6 +165,45 @@ namespace MauiPerfDebugOverlay.Services
 
                     CollectionChanged?.Invoke("Add", tagKey, value);
                 }
+            }
+        }
+
+        // Called under _lockNetwork.
+        private void UpdateHttpSummary(string metricName, object value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            if (metricName == "http.client.request.duration")
+            {
+                _httpRequests++;
+                _httpTotalDurationMs += Convert.ToDouble(value) * 1000.0; // reported in seconds
+
+                foreach (var tag in tags)
+                {
+                    bool failed = tag.Key == "error.type" ||
+                                  (tag.Key == "http.response.status_code" && tag.Value != null && Convert.ToInt32(tag.Value) >= 400);
+                    if (failed)
+                    {
+                        _httpErrors++;
+                        break;
+                    }
+                }
+            }
+            else if (metricName == "http.client.active_requests")
+            {
+                // UpDownCounter: +1 when a request starts, -1 when it ends.
+                _httpActiveRequests += Convert.ToInt64(value);
+            }
+        }
+
+        /// <summary>
+        /// Totals since startup: completed requests, failed requests (error or status code >= 400),
+        /// average duration in ms, and requests in flight.
+        /// </summary>
+        public (long Requests, long Errors, double AvgDurationMs, long Active) GetNetworkSummary()
+        {
+            using (_lockNetwork.EnterScope())
+            {
+                double avg = _httpRequests > 0 ? _httpTotalDurationMs / _httpRequests : 0;
+                return (_httpRequests, _httpErrors, avg, Math.Max(0, _httpActiveRequests));
             }
         }
 

@@ -3,12 +3,12 @@
     public class PerformanceOverlayOptions
     {
         /// <summary>
-        /// Only in Android! show battery usage in mW.
+        /// Only in Android! show battery usage in mW, plus charge level and temperature.
         /// </summary>
         public bool ShowBatteryUsage { get; set; } = false;
 
         /// <summary>
-        /// Monitoring Network stats (requests count, bytes sent/received). only if httpclient not webrequest !
+        /// Monitoring Network stats (requests count, average duration, errors, active requests). only if httpclient not webrequest !
         /// </summary>
         public bool ShowNetworkStats { get; set; } = false;
 
@@ -31,6 +31,34 @@
         /// Show Frames per second (FPS) and Frame time (ms)    
         /// </summary>
         public bool ShowFrame { get; set; } = true;
+
+        /// <summary>
+        /// Show an overall score (0–10) built from the enabled frame, CPU, memory and thread metrics.
+        /// In compact mode only the score and FPS stay visible.
+        /// </summary>
+        public bool ShowOverallScore { get; set; } = true;
+
+        /// <summary>
+        /// Show thread pool usage (threads, queued work items, completed items/sec) and lock contentions/sec.
+        /// Queued work items that keep growing usually mean thread pool starvation (e.g. .Result / .Wait() on async code).
+        /// </summary>
+        public bool ShowThreading { get; set; } = true;
+
+        /// <summary>
+        /// Show thrown exceptions per second and the type of the last one, including exceptions caught by try/catch.
+        /// </summary>
+        public bool ShowExceptions { get; set; } = true;
+
+        /// <summary>
+        /// Show JIT activity: compiled methods (total and per second) and total compilation time.
+        /// </summary>
+        public bool ShowJit { get; set; } = false;
+
+        /// <summary>
+        /// Show information about the current page: startup time, navigation time, visual element count and tree depth,
+        /// and pages that stay in memory after they left the navigation stack (possible leaks).
+        /// </summary>
+        public bool ShowPageInfo { get; set; } = true;
 
         /// <summary>
         /// Show init time per ms per component (VisualElement).

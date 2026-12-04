@@ -34,11 +34,59 @@ namespace MauiPerfDebugOverlay.Controls
         private const double _emaAlpha = 0.9;
 
 
-        //hitch
+        //hitch: valorile brute, nu EMA (un singur frame lung trebuie să fie vizibil)
         private const double HitchThresholdMs = 200;
-        private double _emaHitch = 0;
-        private double _emaHighestHitch = 0;
-        private const double _emaHitchAlpha = 0.7; // mai reactiv decât FPS/FrameTime
+        private double _lastHitchMs = 0;
+        private long _lastHitchTimestamp = 0;
+        private double _highestHitchMs = 0;
+
+        //jank / 1% low. Frame callback-urile și timer-ul rulează amândouă pe UI thread.
+        private const int FrameWindowSize = 600; // ~10 s la 60 Hz
+        private readonly Queue<double> _frameWindow = new();
+        private double _vsyncMs = 1000.0 / 60; // estimat din frame-urile cele mai scurte
+        private int _framesThisSecond = 0;
+        private int _droppedThisSecond = 0;
+        private double _jankPercent = 0;
+        private double _lowFps1Percent = 0;
+
+        //GC pause / heap
+        private TimeSpan _gcPausePrev;
+        private double _gcPausePercent = 0;
+        private double _managedHeapMb = 0;
+        private double _fragmentationPercent = 0;
+
+        //memory
+        private double _peakMemory = 0;
+        private double _nativeHeapMb = 0;
+
+        //threading
+        private int _threadPoolThreads = 0;
+        private long _threadPoolPending = 0;
+        private double _threadPoolCompletedPerSec = 0;
+        private long _threadPoolCompletedPrev = 0;
+        private double _lockContentionsPerSec = 0;
+        private long _lockContentionsPrev = 0;
+
+        //exceptions
+        private long _exceptionsPrev = 0;
+        private double _exceptionsPerSec = 0;
+
+        //JIT
+        private long _jitMethodsPrev = 0;
+        private long _jitMethods = 0;
+        private double _jitMethodsPerSec = 0;
+        private double _jitTimeMs = 0;
+
+        //battery (Android)
+        private int _batteryLevel = -1;
+        private double _batteryTemperature = double.NaN;
+        private bool _batteryCharging = false;
+
+        //page
+        private const int VisualTreeSampleEveryTicks = 5;
+        private int _tickCount = 0;
+        private int _elementCount = 0;
+        private int _treeDepth = 0;
 
 
         //GC
@@ -94,15 +142,21 @@ namespace MauiPerfDebugOverlay.Controls
                     else
                         _emaFps = (_emaAlpha * _emaFps) + ((1 - _emaAlpha) * fps);
 
-                    // Hitch EMA
-                    double hitchValue = frameTimeMs >= HitchThresholdMs ? frameTimeMs : 0;
-                    if (_emaHitch == 0)
-                        _emaHitch = hitchValue;
-                    else
-                        _emaHitch = (_emaHitchAlpha * _emaHitch) + ((1 - _emaHitchAlpha) * hitchValue);
+                    // Hitch
+                    if (frameTimeMs >= HitchThresholdMs)
+                    {
+                        _lastHitchMs = frameTimeMs;
+                        _lastHitchTimestamp = Stopwatch.GetTimestamp();
+                        _highestHitchMs = Math.Max(_highestHitchMs, frameTimeMs);
+                    }
 
-                    if (_emaHitch > _emaHighestHitch)
-                        _emaHighestHitch = _emaHitch;
+                    // Jank: câte vsync-uri au fost ratate de acest frame
+                    _framesThisSecond++;
+                    _droppedThisSecond += Math.Max(0, (int)Math.Round(frameTimeMs / _vsyncMs) - 1);
+
+                    _frameWindow.Enqueue(frameTimeMs);
+                    if (_frameWindow.Count > FrameWindowSize)
+                        _frameWindow.Dequeue();
 
                 };
             }
@@ -165,8 +219,6 @@ namespace MauiPerfDebugOverlay.Controls
 
         private void showUiItems()
         {
-            //BoxViewNetwork.IsVisible = NetworkLabel.IsVisible = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowNetworkStats;
-            BoxViewNetwork.IsVisible = NetworkLabel.IsVisible = false;
             BoxViewBattery.IsVisible = BatteryLabel.IsVisible = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowBatteryUsage;
             FpsLabel.IsVisible = FrameTimeLabel.IsVisible = HitchLabel.IsVisible = HighestHitchLabel.IsVisible = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowFrame;
             BoxViewCpu.IsVisible = CpuLabel.IsVisible = ThreadsLabel.IsVisible = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowCPU_Usage;
@@ -174,6 +226,24 @@ namespace MauiPerfDebugOverlay.Controls
             BoxViewMemory_GC.IsVisible = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowAlloc_GC || PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowMemory;
             GcLabel.IsVisible = AllocLabel.IsVisible = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowAlloc_GC;
             MemoryLabel.IsVisible = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowMemory;
+
+            var options = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions;
+
+            ScoreLabel.IsVisible = options.ShowOverallScore;
+            JankLabel.IsVisible = LowFpsLabel.IsVisible = options.ShowFrame;
+            GcPauseLabel.IsVisible = HeapLabel.IsVisible = options.ShowAlloc_GC;
+#if ANDROID
+            NativeMemoryLabel.IsVisible = options.ShowMemory;
+#else
+            NativeMemoryLabel.IsVisible = false;
+#endif
+            BoxViewThreading.IsVisible = ThreadPoolLabel.IsVisible = LockLabel.IsVisible = options.ShowThreading;
+            BoxViewExceptions.IsVisible = ExceptionsLabel.IsVisible = options.ShowExceptions;
+            BoxViewJit.IsVisible = JitLabel.IsVisible = options.ShowJit;
+            BatteryLevelLabel.IsVisible = options.ShowBatteryUsage;
+            BoxViewNetwork.IsVisible = NetworkLabel.IsVisible = options.ShowNetworkStats;
+            BoxViewPage.IsVisible = StartupLabel.IsVisible = PageLoadLabel.IsVisible =
+                ElementsLabel.IsVisible = LeakLabel.IsVisible = options.ShowPageInfo;
         }
 
 
@@ -187,6 +257,11 @@ namespace MauiPerfDebugOverlay.Controls
         {
             if (_metricsTimer != null)
                 return;
+
+            // Hitch-urile și ferestrele de frame-uri se referă doar la perioada în care pagina e pe ecran.
+            _lastHitchMs = _highestHitchMs = 0;
+            _frameWindow.Clear();
+            _framesThisSecond = _droppedThisSecond = 0;
 
             _fpsService?.Start();
             StartMetrics();
@@ -207,9 +282,6 @@ namespace MauiPerfDebugOverlay.Controls
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowBatteryUsage)
                 UpdateBatteryUsage();
 
-            //if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowNetworkStats)
-            //    UpdateNetworkStats();
-
         }
 
 
@@ -219,13 +291,15 @@ namespace MauiPerfDebugOverlay.Controls
 #if ANDROID
             try
             {
-                _batteryMilliW = BatteryService.GetBatteryMilliW();
+                (_batteryMilliW, _batteryLevel, _batteryTemperature, _batteryCharging) = BatteryService.GetBatteryInfo();
                 _batteryMilliWAvailable = true;
             }
             catch
             {
                 _batteryMilliW = 0;
                 _batteryMilliWAvailable = false;
+                _batteryLevel = -1;
+                _batteryTemperature = double.NaN;
             }
 #else
             _batteryMilliW = 0;
@@ -259,26 +333,120 @@ namespace MauiPerfDebugOverlay.Controls
             _gc1Prev = gen1;
             _gc2Prev = gen2;
 
+            // GC pause: cât din ultimul interval a stat aplicația oprită de GC
+            var pause = GC.GetTotalPauseDuration();
+            _gcPausePercent = (pause - _gcPausePrev).TotalSeconds / elapsedSec * 100;
+            _gcPausePrev = pause;
+
+            // Managed heap (acum) și fragmentarea (la ultimul GC)
+            _managedHeapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+            var gcInfo = GC.GetGCMemoryInfo();
+            _fragmentationPercent = gcInfo.HeapSizeBytes > 0
+                ? gcInfo.FragmentedBytes * 100.0 / gcInfo.HeapSizeBytes
+                : 0;
+        }
+
+        private void UpdateFrameStats(double elapsedSec)
+        {
+            int total = _framesThisSecond + _droppedThisSecond;
+            _jankPercent = total > 0 ? _droppedThisSecond * 100.0 / total : 0;
+            _framesThisSecond = _droppedThisSecond = 0;
+
+            if (_frameWindow.Count < 10)
+                return;
+
+            var sorted = _frameWindow.ToArray();
+            Array.Sort(sorted);
+
+            // Cel mai scurt 10% din frame-uri aproximează intervalul de vsync (60 / 90 / 120 Hz).
+            _vsyncMs = Math.Max(1, sorted[sorted.Length / 10]);
+
+            // 1% low: FPS-ul celui mai lent 1% din frame-uri.
+            double p99 = sorted[Math.Min(sorted.Length - 1, (int)(sorted.Length * 0.99))];
+            _lowFps1Percent = 1000.0 / Math.Max(p99, 0.1);
+        }
+
+        private void UpdateThreadingMetrics(double elapsedSec)
+        {
+            _threadPoolThreads = ThreadPool.ThreadCount;
+            _threadPoolPending = ThreadPool.PendingWorkItemCount;
+
+            long completed = ThreadPool.CompletedWorkItemCount;
+            _threadPoolCompletedPerSec = (completed - _threadPoolCompletedPrev) / elapsedSec;
+            _threadPoolCompletedPrev = completed;
+
+            long contentions = Monitor.LockContentionCount;
+            _lockContentionsPerSec = (contentions - _lockContentionsPrev) / elapsedSec;
+            _lockContentionsPrev = contentions;
+        }
+
+        private void UpdateExceptionMetrics(double elapsedSec)
+        {
+            long count = RuntimeCounters.ExceptionCount;
+            _exceptionsPerSec = (count - _exceptionsPrev) / elapsedSec;
+            _exceptionsPrev = count;
+        }
+
+        private void UpdateJitMetrics(double elapsedSec)
+        {
+            _jitMethods = System.Runtime.JitInfo.GetCompiledMethodCount(false);
+            _jitMethodsPerSec = (_jitMethods - _jitMethodsPrev) / elapsedSec;
+            _jitMethodsPrev = _jitMethods;
+            _jitTimeMs = System.Runtime.JitInfo.GetCompilationTime(false).TotalMilliseconds;
+        }
+
+        private void UpdateVisualTreeMetrics()
+        {
+            // Parcurgerea arborelui costă: o facem doar la câteva secunde.
+            if (_tickCount++ % VisualTreeSampleEveryTicks != 0)
+                return;
+
+            for (Element? e = this; e != null; e = e.Parent)
+            {
+                if (e is Page page)
+                {
+                    (_elementCount, _treeDepth) = PageTracker.MeasureVisualTree(page, this);
+                    return;
+                }
+            }
         }
         private void UpdateUi()
         {
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowFrame)
             {
                 FrameTimeLabel.Text = $"FrameTime: {_emaFrameTime:F1} ms";
-                FrameTimeLabel.TextColor = _emaFrameTime <= 16 ? GoodColor :
+                FrameTimeLabel.TextColor = _emaFrameTime <= 17 ? GoodColor :
                                            _emaFrameTime <= 33 ? WarnColor : BadColor;
 
                 FpsLabel.Text = $"FPS: {_emaFps:F1}";
                 FpsLabel.TextColor = _emaFps >= 50 ? GoodColor :
                                      _emaFps >= 30 ? WarnColor : BadColor;
 
-                if (_emaHitch >= HitchThresholdMs)
+                if (_lastHitchMs > 0)
                 {
-                    HitchLabel.Text = $"Last Hitch: {_emaHitch:F0} ms";
-                    HitchLabel.TextColor = BadColor;
+                    double ago = Stopwatch.GetElapsedTime(_lastHitchTimestamp).TotalSeconds;
+                    HitchLabel.Text = $"Last Hitch: {_lastHitchMs:F0} ms ({ago:F0}s ago)";
+                    HitchLabel.TextColor = ago < 5 ? BadColor : WarnColor;
 
-                    HighestHitchLabel.Text = $"Highest Hitch: {_emaHighestHitch:F0} ms";
+                    HighestHitchLabel.Text = $"Highest Hitch: {_highestHitchMs:F0} ms";
                     HighestHitchLabel.TextColor = BadColor;
+                }
+                else
+                {
+                    HitchLabel.Text = "Last Hitch: none";
+                    HighestHitchLabel.Text = "Highest Hitch: none";
+                    HitchLabel.TextColor = HighestHitchLabel.TextColor = GoodColor;
+                }
+
+                JankLabel.Text = $"Jank: {_jankPercent:F1}% frames dropped";
+                JankLabel.TextColor = _jankPercent < 5 ? GoodColor :
+                                      _jankPercent < 15 ? WarnColor : BadColor;
+
+                if (_lowFps1Percent > 0)
+                {
+                    LowFpsLabel.Text = $"1% Low FPS: {_lowFps1Percent:F1}";
+                    LowFpsLabel.TextColor = _lowFps1Percent >= 40 ? GoodColor :
+                                            _lowFps1Percent >= 20 ? WarnColor : BadColor;
                 }
             }
 
@@ -291,14 +459,68 @@ namespace MauiPerfDebugOverlay.Controls
                 GcLabel.Text = $"GC: Gen0 {_gc0Delta}, Gen1 {_gc1Delta}, Gen2 {_gc2Delta}";
                 GcLabel.TextColor = (_gc0Delta + _gc1Delta + _gc2Delta) == 0
                     ? GoodColor : WarnColor;
+
+                GcPauseLabel.Text = $"GC pause: {_gcPausePercent:F1}% of time";
+                GcPauseLabel.TextColor = _gcPausePercent < 1 ? GoodColor :
+                                         _gcPausePercent < 5 ? WarnColor : BadColor;
+
+                HeapLabel.Text = $"Managed heap: {_managedHeapMb:F1} MB, frag {_fragmentationPercent:F0}%";
+                HeapLabel.TextColor = _fragmentationPercent < 20 ? GoodColor :
+                                      _fragmentationPercent < 40 ? WarnColor : BadColor;
             }
 
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowMemory)
             {
-                MemoryLabel.Text = $"Memory: {_memoryUsage} MB";
+                MemoryLabel.Text = $"Memory: {_memoryUsage:F0} MB (peak {_peakMemory:F0})";
                 MemoryLabel.TextColor = _memoryUsage < 260 ? GoodColor :
                                         _memoryUsage < 400 ? WarnColor : BadColor;
+#if ANDROID
+                NativeMemoryLabel.Text = $"Native heap: {_nativeHeapMb:F1} MB";
+                NativeMemoryLabel.TextColor = _nativeHeapMb < 100 ? GoodColor :
+                                              _nativeHeapMb < 200 ? WarnColor : BadColor;
+#endif
             }
+
+            var options = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions;
+
+            if (options.ShowThreading)
+            {
+                ThreadPoolLabel.Text = $"ThreadPool: {_threadPoolThreads} thr, queue {_threadPoolPending}, {_threadPoolCompletedPerSec:F0}/s";
+                ThreadPoolLabel.TextColor = _threadPoolPending < 10 ? GoodColor :
+                                            _threadPoolPending < 100 ? WarnColor : BadColor;
+
+                LockLabel.Text = $"Lock contention: {_lockContentionsPerSec:F0}/s";
+                LockLabel.TextColor = _lockContentionsPerSec < 5 ? GoodColor :
+                                      _lockContentionsPerSec < 50 ? WarnColor : BadColor;
+            }
+
+            if (options.ShowExceptions)
+            {
+                var last = RuntimeCounters.LastExceptionType;
+                ExceptionsLabel.Text = $"Exceptions: {_exceptionsPerSec:F0}/s, total {RuntimeCounters.ExceptionCount}" +
+                                       (last != null ? $"\nLast: {last}" : "");
+                ExceptionsLabel.TextColor = _exceptionsPerSec < 1 ? GoodColor :
+                                            _exceptionsPerSec < 5 ? WarnColor : BadColor;
+            }
+
+            if (options.ShowJit)
+            {
+                JitLabel.Text = $"JIT: {_jitMethods} methods (+{_jitMethodsPerSec:F0}/s), {_jitTimeMs:F0} ms";
+                JitLabel.TextColor = _jitMethodsPerSec < 50 ? GoodColor :
+                                     _jitMethodsPerSec < 200 ? WarnColor : BadColor;
+            }
+
+            if (options.ShowNetworkStats)
+            {
+                var (requests, errors, avgMs, active) = DiagnosticsListener.Instance.GetNetworkSummary();
+                NetworkLabel.Text = $"Network: {requests} req, {errors} err, avg {avgMs:F0} ms, active {active}";
+                NetworkLabel.TextColor = errors > 0 ? BadColor :
+                                         avgMs < 500 ? GoodColor :
+                                         avgMs < 1500 ? WarnColor : BadColor;
+            }
+
+            if (options.ShowPageInfo)
+                UpdatePageInfoUi();
 
             if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowCPU_Usage)
             {
@@ -324,23 +546,67 @@ namespace MauiPerfDebugOverlay.Controls
                     BatteryLabel.Text = "Battery consumption: N/A";
                     BatteryLabel.TextColor = Colors.Gray;
                 }
+
+                if (_batteryLevel >= 0)
+                {
+                    string temperature = double.IsNaN(_batteryTemperature) ? "" : $", {_batteryTemperature:F1} °C";
+                    BatteryLevelLabel.Text = $"Battery: {_batteryLevel}%{(_batteryCharging ? " (charging)" : "")}{temperature}";
+                    BatteryLevelLabel.TextColor = double.IsNaN(_batteryTemperature) || _batteryTemperature < 40 ? GoodColor :
+                                                  _batteryTemperature < 45 ? WarnColor : BadColor;
+                }
+                else
+                {
+                    BatteryLevelLabel.Text = "Battery: N/A";
+                    BatteryLevelLabel.TextColor = Colors.Gray;
+                }
             }
 
-            //if (PerformanceDebugOverlayExtensions.PerformanceOverlayOptions.ShowNetworkStats)
-            //{
-            //    NetworkLabel.Text =
-            //    $"Requests: {totalRequests}\n" +
-            //    $"Sent: {totalSent / 1024.0:F1} KB\n" +
-            //    $"Received: {totalReceived / 1024.0:F1} KB\n" +
-            //    $"Avg Req. Time: {avgRequestTime:F1} ms\n";
-            //    //$"Requests per sec.: {totalRequestsPerSecond}\n" +
-            //    //$"Sent per sec.: {totalSentPerSecond / 1024.0:F1} KB\n" +
-            //    //$"Received per sec.: {totalReceivedPerSecond / 1024.0:F1} KB";
-            //}
+            if (options.ShowOverallScore)
+            {
+                ScoreLabel.Text = $"Overall: {_emaOverallScore:F1}/10";
+                ScoreLabel.TextColor = _emaOverallScore >= 8 ? GoodColor :
+                                       _emaOverallScore >= 5 ? WarnColor : BadColor;
+            }
+        }
 
-            //ScoreLabel.Text = $"Overall: {_emaOverallScore:F1}/10";
-            //ScoreLabel.TextColor = _emaOverallScore >= 8 ? GoodColor :
-            //                       _emaOverallScore >= 5 ? WarnColor : BadColor;
+        private void UpdatePageInfoUi()
+        {
+            if (PageTracker.StartupTime is { } startup)
+            {
+                StartupLabel.Text = $"Startup: {startup.TotalSeconds:F2} s";
+                StartupLabel.TextColor = startup.TotalSeconds < 2 ? GoodColor :
+                                         startup.TotalSeconds < 4 ? WarnColor : BadColor;
+            }
+
+            if (PageTracker.LastPageLoadMs is { } loadMs)
+            {
+                PageLoadLabel.Text = $"Page load: {loadMs:F0} ms ({PageTracker.LastPageLoadName})";
+                PageLoadLabel.TextColor = loadMs < 400 ? GoodColor :
+                                          loadMs < 1000 ? WarnColor : BadColor;
+            }
+
+            if (_elementCount > 0)
+            {
+                ElementsLabel.Text = $"Elements: {_elementCount}, depth {_treeDepth}";
+                ElementsLabel.TextColor = _elementCount >= 1000 || _treeDepth >= 30 ? BadColor :
+                                          _elementCount >= 500 || _treeDepth >= 20 ? WarnColor : GoodColor;
+            }
+
+            var leaked = PageTracker.GetLeakedPages();
+            if (leaked.Count == 0)
+            {
+                LeakLabel.Text = "Leaked pages: 0";
+                LeakLabel.TextColor = GoodColor;
+            }
+            else
+            {
+                var names = leaked.GroupBy(n => n)
+                                  .OrderByDescending(g => g.Count())
+                                  .Take(3)
+                                  .Select(g => g.Count() > 1 ? $"{g.Key} x{g.Count()}" : g.Key);
+                LeakLabel.Text = $"Leaked pages: {leaked.Count}\n{string.Join(", ", names)}";
+                LeakLabel.TextColor = BadColor;
+            }
         }
 
 
@@ -357,6 +623,14 @@ namespace MauiPerfDebugOverlay.Controls
             if (options.ShowCPU_Usage)
                 _prevCpuTime = _currentProcess.TotalProcessorTime;
 
+            // Primul eșantion arată doar ce s-a întâmplat după pornire.
+            _gcPausePrev = GC.GetTotalPauseDuration();
+            _threadPoolCompletedPrev = ThreadPool.CompletedWorkItemCount;
+            _lockContentionsPrev = Monitor.LockContentionCount;
+            _exceptionsPrev = RuntimeCounters.ExceptionCount;
+            _jitMethodsPrev = System.Runtime.JitInfo.GetCompiledMethodCount(false);
+            _tickCount = 0;
+
             // IDispatcherTimer ticks on the UI thread and, unlike Dispatcher.StartTimer, can be stopped
             // immediately, so a quick Stop()/Start() never leaves two timers running.
             _metricsTimer = Dispatcher.CreateTimer();
@@ -369,8 +643,26 @@ namespace MauiPerfDebugOverlay.Controls
         {
             var options = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions;
 
+            double elapsedSec = _stopwatch.Elapsed.TotalSeconds;
+            if (elapsedSec <= 0) elapsedSec = 1;
+
             if (options.ShowAlloc_GC)
                 UpdateGcAndAllocMetrics();
+
+            if (options.ShowFrame)
+                UpdateFrameStats(elapsedSec);
+
+            if (options.ShowThreading)
+                UpdateThreadingMetrics(elapsedSec);
+
+            if (options.ShowExceptions)
+                UpdateExceptionMetrics(elapsedSec);
+
+            if (options.ShowJit)
+                UpdateJitMetrics(elapsedSec);
+
+            if (options.ShowPageInfo)
+                UpdateVisualTreeMetrics();
 
             UpdateExtraMetrics();
 
@@ -378,7 +670,16 @@ namespace MauiPerfDebugOverlay.Controls
                 _currentProcess.Refresh(); // Process caches its values until refreshed.
 
             if (options.ShowMemory)
-                _memoryUsage = _currentProcess.WorkingSet64 / (1024 * 1024);
+            {
+                _memoryUsage = _currentProcess.WorkingSet64 / (1024.0 * 1024.0);
+
+                long peak = 0;
+                try { peak = _currentProcess.PeakWorkingSet64; } catch { /* not supported everywhere */ }
+                _peakMemory = Math.Max(_peakMemory, Math.Max(_memoryUsage, peak / (1024.0 * 1024.0)));
+#if ANDROID
+                _nativeHeapMb = Android.OS.Debug.NativeHeapAllocatedSize / (1024.0 * 1024.0);
+#endif
+            }
 
             if (options.ShowCPU_Usage)
             {
@@ -394,34 +695,57 @@ namespace MauiPerfDebugOverlay.Controls
             }
             _stopwatch.Restart();
 
+            if (options.ShowOverallScore)
+                UpdateOverallScore(CalculateOverallScore());
+
             UpdateUi();
         }
 
+        /// <summary>
+        /// Score 0–10 from the enabled metrics only, so a disabled metric neither helps nor hurts.
+        /// </summary>
         private double CalculateOverallScore()
         {
-            double score = 0;
+            var options = PerformanceDebugOverlayExtensions.PerformanceOverlayOptions;
+            double score = 0, max = 0;
 
-            // FPS (max 3 puncte)
-            if (_emaFps >= 50) score += 3;
-            else if (_emaFps >= 30) score += 2;
-            else score += 1;
+            if (options.ShowFrame)
+            {
+                // FPS (max 3 puncte)
+                max += 3;
+                score += _emaFps >= 50 ? 3 : _emaFps >= 30 ? 2 : 1;
 
-            // CPU (max 3 puncte)
-            if (_cpuUsage < 30) score += 3;
-            else if (_cpuUsage < 60) score += 2;
-            else score += 1;
+                // Jank (max 2 puncte)
+                max += 2;
+                score += _jankPercent < 5 ? 2 : _jankPercent < 15 ? 1 : 0;
+            }
 
-            // Memory (max 2 puncte)
-            if (_memoryUsage < 260) score += 2;
-            else if (_memoryUsage < 400) score += 1;
-            // >400 → 0
+            if (options.ShowCPU_Usage)
+            {
+                // CPU (max 3 puncte)
+                max += 3;
+                score += _cpuUsage < 30 ? 3 : _cpuUsage < 60 ? 2 : 1;
 
-            // Threads (max 2 puncte)
-            if (_threadCount < 50) score += 2;
-            else if (_threadCount < 100) score += 1;
-            // >100 → 0
+                // Threads (max 2 puncte)
+                max += 2;
+                score += _threadCount < 50 ? 2 : _threadCount < 100 ? 1 : 0;
+            }
 
-            return score; // max 10
+            if (options.ShowMemory)
+            {
+                // Memory (max 2 puncte)
+                max += 2;
+                score += _memoryUsage < 260 ? 2 : _memoryUsage < 400 ? 1 : 0;
+            }
+
+            if (options.ShowAlloc_GC)
+            {
+                // GC pause (max 2 puncte)
+                max += 2;
+                score += _gcPausePercent < 1 ? 2 : _gcPausePercent < 5 ? 1 : 0;
+            }
+
+            return max > 0 ? score * 10 / max : 10;
         }
 
         private void UpdateOverallScore(double rawScore)
@@ -537,7 +861,7 @@ namespace MauiPerfDebugOverlay.Controls
                     foreach (var child in MetricsStack.Children)
                     {
                         if (child is Label lbl &&
-                            //lbl != ScoreLabel &&
+                            lbl != ScoreLabel &&
                             lbl != FpsLabel)
                         {
                             lbl.IsVisible = false;

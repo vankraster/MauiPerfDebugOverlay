@@ -20,6 +20,12 @@ namespace MauiPerfDebugOverlay.SampleApp
                     ShowFrame = true,
                     ShowMemory = true,
                     ShowLoadTime = true,
+                    ShowOverallScore = true,
+                    ShowThreading = true,
+                    ShowExceptions = true,
+                    ShowJit = true,
+                    ShowPageInfo = true,
+                    CheckForUpdates = true,
                     LoadTimeDanger = 450,
                     LoadTimeWarning = 200,
 

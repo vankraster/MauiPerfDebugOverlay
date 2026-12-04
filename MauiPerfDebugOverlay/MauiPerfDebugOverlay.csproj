@@ -22,13 +22,13 @@
 
 		<!-- NuGet metadata -->
 		<PackageId>PerformanceDebugOverlay</PackageId>
-		<Version>3.0.0</Version>
+		<Version>3.1.0</Version>
 		<Authors>Radu Bogdan Claudiu</Authors>
 		<Company></Company>
 		<Product>MauiPerfDebugOverlay</Product>
 		<Description>
 			MAUI Performance Overlay – a lightweight, draggable performance HUD for .NET MAUI apps.
-			Provides real-time metrics: FPS, frame time, CPU and memory usage, active threads, GC collections, allocations per second, battery consumption (Android only), and networking statistics (requests, bytes sent/received, average response time).
+			Provides real-time metrics: FPS, frame time, CPU and memory usage, active threads, GC collections, allocations per second, battery consumption (Android only), networking statistics (requests, errors, average response time), GC pause time and heap fragmentation, jank and 1% low FPS, thread pool starvation and lock contention, exceptions per second, JIT activity, startup and page load time, visual tree size and leaked pages.
 			Tracks load time per component, calculates an overall performance score, and offers AI-powered performance insights and recommendations via Gemini integration.
 			Cross-platform support: Android, iOS, MacCatalyst, Tizen, and Windows.
 			Seamlessly integrates into your app to deliver real-time diagnostics, profiling, and AI-driven optimization tips.
@@ -37,8 +37,12 @@
 			MAUI;HUD;Performance;FPS;CPU;Memory;Threads;GC;Battery;Networking;Diagnostics;LoadTime;Profiling;.net10
 		</PackageTags>
 		<PackageReleaseNotes>
-			- Added Gemini AI integration for automated performance analysis and recommendations.
-			- Enhanced Tree view with expandable nodes and improved load-time rendering.
+			- Overall score is shown again (also in compact mode) and uses only the enabled metrics.
+			- New frame metrics: jank (% dropped frames) and 1% low FPS. Hitches now show the real frame time and reset when the page reappears.
+			- New GC metrics: % of time paused by GC, managed heap size and fragmentation. Memory shows peak and native heap (Android).
+			- New options: ShowThreading (thread pool, lock contention), ShowExceptions, ShowJit, ShowPageInfo (startup, page load time, element count / depth, leaked pages), ShowOverallScore.
+			- Network summary on the General tab (requests, errors, average time, in flight) when ShowNetworkStats is on.
+			- Battery shows charge level and temperature (Android).
 		</PackageReleaseNotes>
 
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>

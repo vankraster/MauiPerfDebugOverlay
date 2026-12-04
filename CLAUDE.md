@@ -69,6 +69,8 @@ The Windows target is only added when building on Windows. Tizen is commented ou
 - `DumpCurrentPageService`: walks the current page's visual tree into `TreeNode`s and attaches load times from `LoadTimeMetricsStore`.
 - `GeminiService`: sends metrics, tree nodes and network data as prompts to the Gemini REST API. It raises `ResponseChanged`, which the AI tab consumes.
 - `VersionChecker`: the NuGet version check.
+- `RuntimeCounters` (static): exception counter (`FirstChanceException`) and the startup reference time. Initialized from `UsePerformanceDebugOverlay`.
+- `PageTracker` (static, UI thread only): startup time, page load time (from a `ViewMapper` entry that stamps each `ContentPage` when it gets its handler, to its first layout after `Loaded`), visual tree size, and leaked pages (still alive after a gen2 GC that ran after they left the window). Fed from `PerformanceOverlayManager.OnPageAppearing`.
 - Excluded or unused:
   - `NetworkProfiler.cs` is removed from compilation in the csproj. Network stats now come from `DiagnosticsListener`.
   - `ScrollMetricsBuffer` is unused (its scroll-tracking code was removed from the extensions file).
@@ -80,4 +82,4 @@ The Windows target is only added when building on Windows. Tizen is commented ou
 ## Conventions
 
 - Many code comments are in Romanian.
-- `MauiPerfDebugOverlay/readme.md` is the README packed into the NuGet package. The root `README.md` is the GitHub one and is out of date (it still shows v1.0.6). Update the package readme when public options or features change.
+- `MauiPerfDebugOverlay/readme.md` is the README packed into the NuGet package. The root `README.md` is the GitHub one: the same text plus NuGet badges and a .NET-to-package-version table. Update both when public options or features change.
